@@ -32,11 +32,21 @@ public class CategoryService {
     }
 
     public Category createCategory(Category category) {
+        if (category.getMinRole() == null) {
+            category.setMinRole(Role.ROLE_USER);
+        }
         return categoryRepository.save(category);
     }
 
     public Category getCategoryById(Long id) {
         return categoryRepository.findById(id).orElseThrow(() -> new RuntimeException("Category not found"));
+    }
+
+    public Category renameCategory(Long id, String title) {
+        Category category = categoryRepository.findById(id)
+                .orElseThrow(() -> new RuntimeException("Category not found"));
+        category.setTitle(title);
+        return categoryRepository.save(category);
     }
 
     public void deleteCategory(Long id) {

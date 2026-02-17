@@ -47,11 +47,22 @@ public class CategoryController {
         return userPreferenceService.getUserDashboardCategories(user);
     }
 
-    // Admin creates a NEW category
+    // Admin creates a NEW category and adds it to their dashboard
     @PostMapping
     @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<Category> createCategory(@RequestBody Category category) {
-        return ResponseEntity.ok(categoryService.createCategory(category));
+        User user = getCurrentUser();
+        category.setOrganization(user.getOrganization());
+        Category created = categoryService.createCategory(category);
+        userPreferenceService.addCategoryToDashboard(user, created.getId());
+        return ResponseEntity.ok(created);
+    }
+
+    // Admin renames a category
+    @PutMapping("/{id}")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<Category> renameCategory(@PathVariable Long id, @RequestBody Category category) {
+        return ResponseEntity.ok(categoryService.renameCategory(id, category.getTitle()));
     }
 
     // Reorder dashboard categories (Full List via drag-and-drop)
