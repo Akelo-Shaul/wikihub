@@ -88,4 +88,12 @@ public class CategoryController {
         userPreferenceService.removeCategoryFromDashboard(user, id);
         return ResponseEntity.ok().build();
     }
+
+    // Admin DELETE category PERMANENTLY from DB
+    @DeleteMapping("/{id}")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<?> deleteCategoryPermanently(@PathVariable("id") Long id) {
+        categoryService.deleteCategory(id);
+        return ResponseEntity.ok().build();
+    }
 }
