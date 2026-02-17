@@ -61,7 +61,7 @@ public class CategoryController {
     // Admin renames a category
     @PutMapping("/{id}")
     @PreAuthorize("hasRole('ADMIN')")
-    public ResponseEntity<Category> renameCategory(@PathVariable Long id, @RequestBody Category category) {
+    public ResponseEntity<Category> renameCategory(@PathVariable("id") Long id, @RequestBody Category category) {
         return ResponseEntity.ok(categoryService.renameCategory(id, category.getTitle()));
     }
 
@@ -75,7 +75,7 @@ public class CategoryController {
 
     // Add a category to the dashboard (from dropdown)
     @PostMapping("/{id}/add")
-    public ResponseEntity<?> addCategoryToDashboard(@PathVariable Long id) {
+    public ResponseEntity<?> addCategoryToDashboard(@PathVariable("id") Long id) {
         User user = getCurrentUser();
         userPreferenceService.addCategoryToDashboard(user, id);
         return ResponseEntity.ok().build();
@@ -83,7 +83,7 @@ public class CategoryController {
 
     // Remove a category from the dashboard (to dropdown)
     @DeleteMapping("/{id}/remove")
-    public ResponseEntity<?> removeCategoryFromDashboard(@PathVariable Long id) {
+    public ResponseEntity<?> removeCategoryFromDashboard(@PathVariable("id") Long id) {
         User user = getCurrentUser();
         userPreferenceService.removeCategoryFromDashboard(user, id);
         return ResponseEntity.ok().build();

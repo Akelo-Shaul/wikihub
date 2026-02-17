@@ -23,7 +23,7 @@ public class OrganizationController {
     }
 
     @GetMapping("/{id}")
-    public ResponseEntity<Organization> getOrganizationById(@PathVariable Long id) {
+    public ResponseEntity<Organization> getOrganizationById(@PathVariable("id") Long id) {
         return ResponseEntity.ok(organizationService.getOrganizationById(id));
     }
 
@@ -35,21 +35,23 @@ public class OrganizationController {
 
     @PutMapping("/{id}")
     @PreAuthorize("hasRole('ADMIN')")
-    public ResponseEntity<Organization> updateOrganization(@PathVariable Long id,
+    public ResponseEntity<Organization> updateOrganization(@PathVariable("id") Long id,
             @RequestBody Organization organizationDetails) {
         return ResponseEntity.ok(organizationService.updateOrganization(id, organizationDetails));
     }
 
     @DeleteMapping("/{id}")
     @PreAuthorize("hasRole('ADMIN')")
-    public ResponseEntity<?> deleteOrganization(@PathVariable Long id) {
+    public ResponseEntity<?> deleteOrganization(@PathVariable("id") Long id) {
         organizationService.deleteOrganization(id);
         return ResponseEntity.ok().build();
     }
 
     @PatchMapping("/{id}/name")
     @PreAuthorize("hasRole('ADMIN')")
-    public ResponseEntity<Organization> updateOrganizationName(@PathVariable Long id, @RequestBody String name) {
+    public ResponseEntity<Organization> updateOrganizationName(@PathVariable("id") Long id,
+            @RequestBody java.util.Map<String, String> payload) {
+        String name = payload.get("name");
         return ResponseEntity.ok(organizationService.updateOrganizationName(id, name));
     }
 }

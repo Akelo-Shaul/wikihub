@@ -33,25 +33,25 @@ public class LinkController {
 
     @PostMapping("/category/{categoryId}")
     @PreAuthorize("hasRole('ADMIN')")
-    public ResponseEntity<Link> createLink(@PathVariable Long categoryId, @RequestBody Link link) {
+    public ResponseEntity<Link> createLink(@PathVariable("categoryId") Long categoryId, @RequestBody Link link) {
         return ResponseEntity.ok(linkService.createLink(categoryId, link));
     }
 
     @PutMapping("/{id}")
     @PreAuthorize("hasRole('ADMIN')")
-    public ResponseEntity<Link> updateLink(@PathVariable Long id, @RequestBody Link link) {
+    public ResponseEntity<Link> updateLink(@PathVariable("id") Long id, @RequestBody Link link) {
         return ResponseEntity.ok(linkService.updateLink(id, link));
     }
 
     @DeleteMapping("/{id}")
     @PreAuthorize("hasRole('ADMIN')")
-    public ResponseEntity<?> deleteLink(@PathVariable Long id) {
+    public ResponseEntity<?> deleteLink(@PathVariable("id") Long id) {
         linkService.deleteLink(id);
         return ResponseEntity.ok().build();
     }
 
     @PutMapping("/category/{categoryId}/order")
-    public ResponseEntity<?> updateLinkOrder(@PathVariable Long categoryId,
+    public ResponseEntity<?> updateLinkOrder(@PathVariable("categoryId") Long categoryId,
             @RequestBody DashboardOrderRequest request) {
         User user = getCurrentUser();
         userPreferenceService.updateLinkOrder(user, categoryId, request.getCategoryIds()); // reusing payload class for
