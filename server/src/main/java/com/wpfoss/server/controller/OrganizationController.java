@@ -46,4 +46,10 @@ public class OrganizationController {
         organizationService.deleteOrganization(id);
         return ResponseEntity.ok().build();
     }
+
+    @PatchMapping("/{id}/name")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<Organization> updateOrganizationName(@PathVariable Long id, @RequestBody String name) {
+        return ResponseEntity.ok(organizationService.updateOrganizationName(id, name));
+    }
 }

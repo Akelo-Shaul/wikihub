@@ -45,11 +45,20 @@ public class AuthController {
                 .map(item -> item.getAuthority())
                 .collect(Collectors.toList());
 
+        // Fetch user's organization
+        var user = userRepository.findByUsername(userDetails.getUsername())
+                .orElseThrow(() -> new RuntimeException("User not found"));
+
+        Long orgId = user.getOrganization() != null ? user.getOrganization().getId() : null;
+        String orgName = user.getOrganization() != null ? user.getOrganization().getName() : null;
+
         return ResponseEntity.ok(new JwtResponse(jwt,
                 userDetails.getId(),
                 userDetails.getUsername(),
                 userDetails.getEmail(),
-                roles));
+                roles,
+                orgId,
+                orgName));
     }
 
     @PostMapping("/signup")

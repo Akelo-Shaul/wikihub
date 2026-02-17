@@ -38,4 +38,10 @@ public class OrganizationService {
     public void deleteOrganization(Long id) {
         organizationRepository.deleteById(id);
     }
+
+    public Organization updateOrganizationName(Long id, String name) {
+        Organization organization = getOrganizationById(id);
+        organization.setName(name);
+        return organizationRepository.save(organization);
+    }
 }
