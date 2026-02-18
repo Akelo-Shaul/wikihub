@@ -41,4 +41,7 @@ public class User {
     // JSON String (Map of CatID -> List)
     @Column(columnDefinition = "TEXT")
     private String dashboardLinkIds;
+
+    @Column(nullable = false)
+    private boolean verified = false;
 }
