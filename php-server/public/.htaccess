@@ -1,0 +1,11 @@
+Options -MultiViews -Indexes
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteRule ^(src|vendor|database)(/.*)?$ - [F,L]
+</IfModule>
+
+<FilesMatch "^(\.env|composer\.json|composer\.lock|composer\.phar)$">
+    Order allow,deny
+    Deny from all
+</FilesMatch>
