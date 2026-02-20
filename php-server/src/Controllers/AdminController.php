@@ -30,7 +30,7 @@ class AdminController
 
     public function createUser(): void
     {
-        AuthMiddleware::requireAdmin();
+        $admin = AuthMiddleware::requireAdmin();
 
         $body     = getBody();
         $username = trim($body['username'] ?? '');
@@ -57,11 +57,12 @@ class AdminController
         }
 
         $hashed = password_hash($password, PASSWORD_BCRYPT);
+        $orgId  = $admin['organization_id'] ?? null;
 
         $stmt = $db->prepare(
-            'INSERT INTO users (username, email, password, verified) VALUES (?, ?, ?, 1)'
+            'INSERT INTO users (username, email, password, verified, organization_id) VALUES (?, ?, ?, 1, ?)'
         );
-        $stmt->execute([$username, $email, $hashed]);
+        $stmt->execute([$username, $email, $hashed, $orgId]);
         $userId = (int) $db->lastInsertId();
 
         foreach ($roles as $role) {

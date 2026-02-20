@@ -128,6 +128,15 @@ if ($method === 'POST' && $path === '/auth/signin') {
 } elseif ($method === 'PUT' && $path === '/categories/dashboard') {
     (new CategoryController())->updateDashboardOrder();
 
+} elseif ($method === 'GET' && $path === '/categories/export') {
+    (new CategoryController())->exportCategories();
+
+} elseif ($method === 'POST' && $path === '/categories/import') {
+    (new CategoryController())->importCategories();
+
+} elseif ($method === 'POST' && $path === '/categories/bulk') {
+    (new CategoryController())->bulkAction();
+
 } elseif ($method === 'POST' && routeMatch('/categories/{id}/add', $path, $params)) {
     (new CategoryController())->addToUser((int) $params['id']);
 
