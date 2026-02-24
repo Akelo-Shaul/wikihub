@@ -83,7 +83,7 @@ class AuthController
         if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
             jsonError('Invalid email address', 400);
         }
-        $hasGoogleToken = !empty($body['googleIdToken']);
+        $hasGoogleToken = !empty($body['googleIdToken']) || !empty($body['googleAccessToken']);
         if (!$hasGoogleToken && (strlen($password) < 6 || strlen($password) > 40)) {
             jsonError('Password must be between 6 and 40 characters', 400);
         }
@@ -124,12 +124,15 @@ class AuthController
             jsonError('Email is already in use', 400);
         }
 
-        // If signing up via Google, verify the ID token and extract google_id
+        // If signing up via Google, verify the token and extract google_id
         $googleId = null;
         if ($hasGoogleToken) {
-            $url     = 'https://oauth2.googleapis.com/tokeninfo?id_token=' . urlencode($body['googleIdToken']);
-            $payload = json_decode(@file_get_contents($url) ?: '{}', true);
-            if (isset($payload['sub']) && ($payload['email_verified'] ?? '') === 'true') {
+            $googleAccessToken = $body['googleAccessToken'] ?? null;
+            $googleIdToken     = $body['googleIdToken']     ?? null;
+            $payload = $googleAccessToken
+                ? $this->verifyGoogleAccessToken($googleAccessToken)
+                : $this->verifyGoogleIdToken($googleIdToken);
+            if (isset($payload['sub'])) {
                 $googleId = $payload['sub'];
             }
         }
@@ -196,18 +199,14 @@ class AuthController
 
     public function googleSignin(): void
     {
-        $body    = getBody();
-        $idToken = trim($body['idToken'] ?? '');
-        if (!$idToken) { jsonError('ID token required', 400); }
+        $body        = getBody();
+        $idToken     = trim($body['idToken']     ?? '');
+        $accessToken = trim($body['accessToken'] ?? '');
+        if (!$idToken && !$accessToken) { jsonError('Token required', 400); }
 
-        $url      = 'https://oauth2.googleapis.com/tokeninfo?id_token=' . urlencode($idToken);
-        $response = @file_get_contents($url);
-        if ($response === false) { jsonError('Failed to verify Google token', 502); }
-        $payload = json_decode($response, true);
-        if (!isset($payload['sub'])) { jsonError('Invalid Google token', 401); }
-        if (($payload['email_verified'] ?? 'false') !== 'true') {
-            jsonError('Google account email not verified', 400);
-        }
+        $payload = $accessToken
+            ? $this->verifyGoogleAccessToken($accessToken)
+            : $this->verifyGoogleIdToken($idToken);
 
         $googleId = $payload['sub'];
         $email    = $payload['email'];
@@ -311,6 +310,44 @@ class AuthController
         $stmt->execute([$googleId, $refreshToken, $payload['email'] ?? null, $user['id']]);
 
         jsonResponse(['message' => 'Google account linked successfully', 'email' => $payload['email'] ?? null]);
+    }
+
+    private function verifyGoogleIdToken(string $idToken): array
+    {
+        $url     = 'https://oauth2.googleapis.com/tokeninfo?id_token=' . urlencode($idToken);
+        $payload = $this->curlGet($url);
+        if (!isset($payload['sub'])) { jsonError('Invalid Google token', 401); }
+        if (($payload['email_verified'] ?? 'false') !== 'true') {
+            jsonError('Google account email not verified', 400);
+        }
+        return $payload;
+    }
+
+    private function verifyGoogleAccessToken(string $accessToken): array
+    {
+        $url     = 'https://www.googleapis.com/oauth2/v3/userinfo?access_token=' . urlencode($accessToken);
+        $payload = $this->curlGet($url);
+        if (!isset($payload['sub'])) { jsonError('Invalid Google token', 401); }
+        $verified = $payload['email_verified'] ?? false;
+        if ($verified !== true && $verified !== 'true') {
+            jsonError('Google account email not verified', 400);
+        }
+        return $payload;
+    }
+
+    private function curlGet(string $url): array
+    {
+        $ch = curl_init($url);
+        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);
+        curl_setopt($ch, CURLOPT_TIMEOUT, 10);
+        $response = curl_exec($ch);
+        $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+        if ($response === false || $httpCode >= 500) {
+            jsonError('Could not reach Google servers. Please try again.', 502);
+        }
+        return json_decode($response ?: '{}', true) ?? [];
     }
 
     private function generateToken(string $username): string
