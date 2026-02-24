@@ -16,7 +16,7 @@ class CategoryController
         $db      = Database::getConnection();
         $isAdmin = in_array('ROLE_ADMIN', $user['roles']);
 
-        $all = $this->getVisibleCategories($db, $isAdmin);
+        $all = $this->getVisibleCategories($db, $isAdmin, $user['organization_id'] ?? null);
         $raw = $user['dashboard_category_ids'] ?? null;
 
         // Default mode (never customised): every category is on the dashboard
@@ -39,7 +39,7 @@ class CategoryController
         $db      = Database::getConnection();
         $isAdmin = in_array('ROLE_ADMIN', $user['roles']);
 
-        $all          = $this->getVisibleCategories($db, $isAdmin);
+        $all          = $this->getVisibleCategories($db, $isAdmin, $user['organization_id'] ?? null);
         $dashboardIds = $this->getDashboardIds($user);
 
         if (empty($dashboardIds)) {
@@ -70,9 +70,10 @@ class CategoryController
             jsonError('Title is required', 400);
         }
 
-        $db   = Database::getConnection();
-        $stmt = $db->prepare("INSERT INTO categories (title, min_role) VALUES (?, 'ROLE_USER')");
-        $stmt->execute([$title]);
+        $db    = Database::getConnection();
+        $orgId = $user['organization_id'] ?? null;
+        $stmt  = $db->prepare("INSERT INTO categories (title, organization_id, min_role) VALUES (?, ?, 'ROLE_USER')");
+        $stmt->execute([$title, $orgId]);
         $categoryId = (int) $db->lastInsertId();
 
         // Auto-add to creator's dashboard
@@ -149,7 +150,7 @@ class CategoryController
         $dashboardIds = $this->getDashboardIds($user);
         if (empty($dashboardIds)) {
             $isAdmin = in_array('ROLE_ADMIN', $user['roles']);
-            $all     = $this->getVisibleCategories($db, $isAdmin);
+            $all     = $this->getVisibleCategories($db, $isAdmin, $user['organization_id'] ?? null);
             foreach ($all as $cat) {
                 $dashboardIds[] = (int) $cat['id'];
             }
@@ -174,7 +175,7 @@ class CategoryController
         $dashboardIds = $this->getDashboardIds($user);
         if (empty($dashboardIds)) {
             $isAdmin = in_array('ROLE_ADMIN', $user['roles']);
-            $all     = $this->getVisibleCategories($db, $isAdmin);
+            $all     = $this->getVisibleCategories($db, $isAdmin, $user['organization_id'] ?? null);
             $dashboardIds = array_map(fn($c) => (int) $c['id'], $all);
         }
 
@@ -222,7 +223,7 @@ class CategoryController
             $filterIds = array_map('intval', explode(',', $idsParam));
         }
 
-        $all          = $this->getVisibleCategories($db, true);
+        $all          = $this->getVisibleCategories($db, true, $user['organization_id'] ?? null);
         $dashboardIds = $this->getDashboardIds($user);
 
         if (!empty($dashboardIds)) {
@@ -268,21 +269,74 @@ class CategoryController
         ]);
     }
 
+    public function checkImportConflicts(): void
+    {
+        $user  = AuthMiddleware::requireAdmin();
+        $db    = Database::getConnection();
+        $body  = getBody();
+
+        $incoming = $body['categories'] ?? [];
+        if (!is_array($incoming) || empty($incoming)) {
+            jsonError('No categories provided', 400);
+        }
+
+        $orgId     = $user['organization_id'] ?? null;
+        $safe      = [];
+        $conflicts = [];
+
+        foreach ($incoming as $title => $catData) {
+            $title = trim((string) $title);
+            if (!$title) {
+                continue;
+            }
+
+            $incomingLinks = is_array($catData['links'] ?? null) ? $catData['links'] : [];
+            $existing      = $this->findCategoryByTitle($db, $title, $orgId);
+
+            if ($existing) {
+                $existingLinks = $this->getLinksForCategory($db, (int) $existing['id'], $user);
+                $conflicts[]   = [
+                    'title'         => $title,
+                    'existingId'    => (int) $existing['id'],
+                    'existingLinks' => $existingLinks,
+                    'incomingLinks' => array_map(fn($l) => [
+                        'title' => trim($l['title'] ?? ''),
+                        'url'   => trim($l['url']   ?? ''),
+                    ], $incomingLinks),
+                ];
+            } else {
+                $safe[] = ['title' => $title, 'linkCount' => count($incomingLinks)];
+            }
+        }
+
+        jsonResponse(['safe' => $safe, 'conflicts' => $conflicts]);
+    }
+
     public function importCategories(): void
     {
         $user = AuthMiddleware::requireAdmin();
         $db   = Database::getConnection();
 
-        $body       = getBody();
-        $categories = $body['categories'] ?? [];
+        $body        = getBody();
+        $categories  = $body['categories']  ?? [];
+        $resolutions = $body['resolutions'] ?? [];
 
         if (!is_array($categories) || empty($categories)) {
             jsonError('No categories to import', 400);
         }
 
         $orgId   = $user['organization_id'] ?? null;
+        try {
         $created = 0;
         $skipped = 0;
+        $merged  = 0;
+        $renamed = 0;
+        $details = [];
+
+        // Undo tracking
+        $undoCreatedIds  = [];   // category IDs to delete on undo
+        $undoOverwritten = [];   // [categoryId, originalLinks] — restore on undo
+        $undoMerged      = [];   // [categoryId, addedLinkIds] — remove on undo
 
         foreach ($categories as $title => $catData) {
             $title = trim((string) $title);
@@ -290,39 +344,180 @@ class CategoryController
                 continue;
             }
 
-            $stmt = $db->prepare('SELECT id FROM categories WHERE title = ?');
-            $stmt->execute([$title]);
-            if ($stmt->fetch()) {
+            $links    = is_array($catData['links'] ?? null) ? $catData['links'] : [];
+            $existing = $this->findCategoryByTitle($db, $title, $orgId);
+
+            if ($existing) {
+                $resolution = is_array($resolutions[$title] ?? null)
+                    ? $resolutions[$title]
+                    : ['action' => 'skip'];
+                $action = $resolution['action'] ?? 'skip';
+
+                if ($action === 'skip') {
+                    $skipped++;
+                    $details[] = ['title' => $title, 'resolution' => 'skipped'];
+                    continue;
+                }
+
+                if ($action === 'merge') {
+                    // Fetch existing link titles (lowercase) to skip duplicates
+                    $exStmt = $db->prepare('SELECT LOWER(title) AS t FROM links WHERE category_id = ?');
+                    $exStmt->execute([$existing['id']]);
+                    $existingTitles = array_column($exStmt->fetchAll(), 't');
+
+                    $addedLinkIds = [];
+                    foreach ($links as $link) {
+                        $lTitle = trim($link['title'] ?? '');
+                        $lUrl   = trim($link['url']   ?? '');
+                        if ($lTitle && $lUrl && !in_array(strtolower($lTitle), $existingTitles)) {
+                            $stmt = $db->prepare('INSERT INTO links (title, url, category_id) VALUES (?, ?, ?)');
+                            $stmt->execute([$lTitle, $lUrl, $existing['id']]);
+                            $addedLinkIds[]   = (int) $db->lastInsertId();
+                            $existingTitles[] = strtolower($lTitle); // prevent dupes within the same batch
+                        }
+                    }
+                    $undoMerged[] = ['categoryId' => (int) $existing['id'], 'addedLinkIds' => $addedLinkIds];
+                    $merged++;
+                    $details[] = ['title' => $title, 'resolution' => 'merged'];
+                    continue;
+                }
+
+                if ($action === 'overwrite') {
+                    // Capture original links before deletion
+                    $origStmt = $db->prepare('SELECT title, url FROM links WHERE category_id = ? ORDER BY id');
+                    $origStmt->execute([$existing['id']]);
+                    $originalLinks = $origStmt->fetchAll();
+                    $undoOverwritten[] = ['categoryId' => (int) $existing['id'], 'originalLinks' => $originalLinks];
+
+                    $stmt = $db->prepare('DELETE FROM links WHERE category_id = ?');
+                    $stmt->execute([$existing['id']]);
+                    foreach ($links as $link) {
+                        $lTitle = trim($link['title'] ?? '');
+                        $lUrl   = trim($link['url']   ?? '');
+                        if ($lTitle && $lUrl) {
+                            $stmt = $db->prepare('INSERT INTO links (title, url, category_id) VALUES (?, ?, ?)');
+                            $stmt->execute([$lTitle, $lUrl, $existing['id']]);
+                        }
+                    }
+                    $created++;
+                    $details[] = ['title' => $title, 'resolution' => 'overwritten'];
+                    continue;
+                }
+
+                if ($action === 'rename') {
+                    $newTitle   = trim($resolution['newTitle'] ?? "$title (Imported)") ?: "$title (Imported)";
+                    $finalTitle = $newTitle;
+                    $suffix     = 2;
+                    while ($this->findCategoryByTitle($db, $finalTitle, $orgId)) {
+                        $finalTitle = "$newTitle $suffix";
+                        $suffix++;
+                    }
+                    $stmt = $db->prepare("INSERT INTO categories (title, organization_id, min_role) VALUES (?, ?, 'ROLE_USER')");
+                    $stmt->execute([$finalTitle, $orgId]);
+                    $categoryId = (int) $db->lastInsertId();
+                    $this->addCategoryToUserDashboard($db, (int) $user['id'], $categoryId);
+                    $undoCreatedIds[] = $categoryId;
+                    foreach ($links as $link) {
+                        $lTitle = trim($link['title'] ?? '');
+                        $lUrl   = trim($link['url']   ?? '');
+                        if ($lTitle && $lUrl) {
+                            $stmt = $db->prepare('INSERT INTO links (title, url, category_id) VALUES (?, ?, ?)');
+                            $stmt->execute([$lTitle, $lUrl, $categoryId]);
+                        }
+                    }
+                    $renamed++;
+                    $details[] = ['title' => $title, 'resolution' => 'renamed', 'newTitle' => $finalTitle];
+                    continue;
+                }
+
+                // Unknown action — treat as skip
                 $skipped++;
+                $details[] = ['title' => $title, 'resolution' => 'skipped'];
                 continue;
             }
 
-            $stmt = $db->prepare(
-                "INSERT INTO categories (title, organization_id, min_role) VALUES (?, ?, 'ROLE_USER')"
-            );
+            // No conflict — create fresh
+            $stmt = $db->prepare("INSERT INTO categories (title, organization_id, min_role) VALUES (?, ?, 'ROLE_USER')");
             $stmt->execute([$title, $orgId]);
             $categoryId = (int) $db->lastInsertId();
-
             $this->addCategoryToUserDashboard($db, (int) $user['id'], $categoryId);
+            $undoCreatedIds[] = $categoryId;
 
-            $links = $catData['links'] ?? [];
-            if (is_array($links)) {
-                foreach ($links as $link) {
-                    $linkTitle = trim($link['title'] ?? '');
-                    $linkUrl   = trim($link['url']   ?? '');
-                    if ($linkTitle && $linkUrl) {
-                        $stmt = $db->prepare(
-                            'INSERT INTO links (title, url, category_id) VALUES (?, ?, ?)'
-                        );
-                        $stmt->execute([$linkTitle, $linkUrl, $categoryId]);
-                    }
+            foreach ($links as $link) {
+                $lTitle = trim($link['title'] ?? '');
+                $lUrl   = trim($link['url']   ?? '');
+                if ($lTitle && $lUrl) {
+                    $stmt = $db->prepare('INSERT INTO links (title, url, category_id) VALUES (?, ?, ?)');
+                    $stmt->execute([$lTitle, $lUrl, $categoryId]);
                 }
             }
 
             $created++;
+            $details[] = ['title' => $title, 'resolution' => 'created'];
         }
 
-        jsonResponse(['created' => $created, 'skipped' => $skipped]);
+        jsonResponse([
+                'created' => $created,
+                'merged'  => $merged,
+                'renamed' => $renamed,
+                'skipped' => $skipped,
+                'details' => $details,
+                'undo'    => [
+                    'userId'      => (int) $user['id'],
+                    'createdIds'  => $undoCreatedIds,
+                    'overwritten' => $undoOverwritten,
+                    'merged'      => $undoMerged,
+                ],
+            ]);
+        } catch (\Exception $e) {
+            jsonError('Import failed: ' . $e->getMessage(), 500);
+        }
+    }
+
+    public function undoImport(): void
+    {
+        $user = AuthMiddleware::requireAdmin();
+        $body = getBody();
+        $undo = $body['undo'] ?? null;
+
+        if (!$undo) {
+            jsonError('No undo data provided', 400);
+        }
+
+        $db     = Database::getConnection();
+        $userId = (int) ($undo['userId'] ?? $user['id']);
+
+        $db->beginTransaction();
+        try {
+            // 1. Delete newly created / renamed categories (links cascade via FK)
+            foreach ($undo['createdIds'] ?? [] as $id) {
+                $db->prepare('DELETE FROM categories WHERE id = ?')->execute([(int) $id]);
+                $this->removeCategoryFromUserDashboard($db, $userId, (int) $id);
+            }
+
+            // 2. Restore overwritten categories to their original links
+            foreach ($undo['overwritten'] ?? [] as $item) {
+                $catId = (int) $item['categoryId'];
+                $db->prepare('DELETE FROM links WHERE category_id = ?')->execute([$catId]);
+                foreach ($item['originalLinks'] ?? [] as $link) {
+                    $db->prepare('INSERT INTO links (title, url, category_id) VALUES (?, ?, ?)')
+                       ->execute([trim($link['title']), trim($link['url']), $catId]);
+                }
+            }
+
+            // 3. Remove links that were added during a merge
+            foreach ($undo['merged'] ?? [] as $item) {
+                foreach ($item['addedLinkIds'] ?? [] as $linkId) {
+                    $db->prepare('DELETE FROM links WHERE id = ?')->execute([(int) $linkId]);
+                }
+            }
+
+            $db->commit();
+            jsonResponse(['message' => 'Import undone successfully']);
+        } catch (\Exception $e) {
+            $db->rollBack();
+            jsonError('Failed to undo import: ' . $e->getMessage(), 500);
+        }
     }
 
     public function bulkAction(): void
@@ -351,7 +546,7 @@ class CategoryController
         // action === 'remove'
         $dashboardIds = $this->getDashboardIds($user);
         if (empty($dashboardIds)) {
-            $all          = $this->getVisibleCategories($db, true);
+            $all          = $this->getVisibleCategories($db, true, $user['organization_id'] ?? null);
             $dashboardIds = array_map(fn($c) => (int) $c['id'], $all);
         }
 
@@ -377,13 +572,21 @@ class CategoryController
 
     // ── Private helpers ────────────────────────────────────────────────────────
 
-    private function getVisibleCategories(PDO $db, bool $isAdmin): array
+    private function getVisibleCategories(PDO $db, bool $isAdmin, ?int $orgId = null): array
     {
-        if ($isAdmin) {
-            $stmt = $db->query('SELECT * FROM categories ORDER BY id');
+        if ($orgId !== null) {
+            $roleClause = $isAdmin ? '' : "AND min_role = 'ROLE_USER'";
+            $stmt = $db->prepare(
+                "SELECT * FROM categories WHERE (organization_id = ? OR organization_id IS NULL) {$roleClause} ORDER BY id"
+            );
+            $stmt->execute([$orgId]);
         } else {
-            $stmt = $db->prepare("SELECT * FROM categories WHERE min_role = 'ROLE_USER' ORDER BY id");
-            $stmt->execute();
+            if ($isAdmin) {
+                $stmt = $db->query('SELECT * FROM categories ORDER BY id');
+            } else {
+                $stmt = $db->prepare("SELECT * FROM categories WHERE min_role = 'ROLE_USER' ORDER BY id");
+                $stmt->execute();
+            }
         }
         return $stmt->fetchAll();
     }
@@ -441,6 +644,20 @@ class CategoryController
         ];
     }
 
+    private function findCategoryByTitle(PDO $db, string $title, ?int $orgId): array|false
+    {
+        if ($orgId !== null) {
+            $stmt = $db->prepare(
+                'SELECT * FROM categories WHERE title = ? AND (organization_id = ? OR organization_id IS NULL)'
+            );
+            $stmt->execute([$title, $orgId]);
+        } else {
+            $stmt = $db->prepare('SELECT * FROM categories WHERE title = ?');
+            $stmt->execute([$title]);
+        }
+        return $stmt->fetch() ?: false;
+    }
+
     private function addCategoryToUserDashboard(PDO $db, int $userId, int $categoryId): void
     {
         $stmt = $db->prepare('SELECT dashboard_category_ids FROM users WHERE id = ?');
@@ -457,5 +674,19 @@ class CategoryController
 
         $stmt = $db->prepare('UPDATE users SET dashboard_category_ids = ? WHERE id = ?');
         $stmt->execute([json_encode($catIds), $userId]);
+    }
+
+    private function removeCategoryFromUserDashboard(PDO $db, int $userId, int $categoryId): void
+    {
+        $stmt = $db->prepare('SELECT dashboard_category_ids FROM users WHERE id = ?');
+        $stmt->execute([$userId]);
+        $row = $stmt->fetch();
+
+        $raw    = $row['dashboard_category_ids'] ?? null;
+        $catIds = ($raw !== null && $raw !== '') ? (json_decode($raw, true) ?? []) : [];
+        $catIds = array_values(array_filter(array_map('intval', $catIds), fn($id) => $id !== $categoryId));
+
+        $db->prepare('UPDATE users SET dashboard_category_ids = ? WHERE id = ?')
+           ->execute([json_encode($catIds), $userId]);
     }
 }

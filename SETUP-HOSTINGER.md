@@ -448,6 +448,141 @@ SMTP_FROM=noreply@fundibora.ke
 
 ---
 
+## Step 9: Google OAuth Setup for Production
+
+Google OAuth is required for the "Sign in with Google" feature on the login/signup pages, and for the "Export to Google" (Sheets, Docs, Drive) feature in the Export/Import modal.
+
+### 9a. Database migration
+
+Run this once in **phpMyAdmin → SQL tab** before deploying the code changes:
+
+```sql
+ALTER TABLE users ADD COLUMN google_id VARCHAR(255) NULL DEFAULT NULL;
+ALTER TABLE users ADD UNIQUE INDEX idx_google_id (google_id);
+```
+
+This adds a `google_id` column to the `users` table so Google-authenticated accounts can be stored and linked.
+
+### 9b. Google Cloud Project (one-time setup)
+
+The Google Cloud project is already created for this deployment:
+
+- **Project name**: WP-FOSS DMS
+- **Client ID**: `879636280883-orrvnj8jn5lv2nf3n2e2kokkpuseq7o4.apps.googleusercontent.com`
+- **Authorized origins**: `http://localhost:3000`, `https://fundibora.ke`
+- **Enabled APIs**: Google Sheets API, Google Drive API, Google Docs API
+- **OAuth consent screen**: External audience, Testing mode
+- **Test users**: Add any Gmail address that needs to use Google Sign-In before the app is moved to Production status
+
+If you need to create a new project (e.g. for a different domain), follow the steps in `SETUP-LOCAL.md` under "Google OAuth — Step 1 through Step 4", then update both `.env` files with the new Client ID before building.
+
+### 9c. Client ID in the React build
+
+The Client ID is already embedded in the React build via `.env.production`:
+
+```
+REACT_APP_GOOGLE_CLIENT_ID=879636280883-orrvnj8jn5lv2nf3n2e2kokkpuseq7o4.apps.googleusercontent.com
+```
+
+This value is baked into the JavaScript bundle at build time. If the Client ID ever changes, rebuild the React app and redeploy.
+
+### 9d. How Sign in with Google works on production
+
+1. User visits `https://fundibora.ke` and sees the "Continue with Google" button
+2. Clicking it opens a Google popup
+3. After the user selects their account, Google returns an ID token to the browser
+4. The browser sends the ID token to `POST https://fundibora.ke/api/index.php?_url=/auth/google/signin`
+5. The PHP backend verifies the token by making an HTTP request to Google's tokeninfo endpoint
+6. If verified, the user is logged in (or redirected to signup if they don't have an account yet)
+
+No Google SDK is needed on the PHP server — verification is a single HTTP GET call.
+
+### 9e. Moving the app to Production status (when ready to open to all users)
+
+Currently the OAuth consent screen is in "Testing" mode, which means only manually added test users can sign in with Google. When you are ready to allow any Google account to sign in:
+
+1. Go to **console.cloud.google.com** → select the WP-FOSS DMS project
+2. **APIs & Services → OAuth consent screen**
+3. Click **Publish App** → confirm
+4. The app moves to Production status — any Google account can now sign in without being added as a test user
+
+> If the app requests sensitive scopes (it does not in our case — Drive, Sheets, Docs are standard), Google may require a verification review. For the scopes used here (`drive.file`, `spreadsheets`, `documents`), no review is required.
+
+---
+
+## Step 10: Google Apps Script (Optional — Automated Export/Import)
+
+The Google Apps Script is a separate automation tool that connects to the DMS API to export and import categories without manual download/upload. It is completely optional and runs independently of the deployed app.
+
+### What it does
+
+| Function | Description |
+|---|---|
+| `exportToSheets()` | Creates a Google Spreadsheet with all DMS categories (one tab per category) |
+| `importFromSheets()` | Reads that spreadsheet and imports it into the DMS |
+| `exportToDrive()` | Uploads the DMS JSON export as a timestamped file to a shared Drive folder |
+| `importFromDrive()` | Reads the most recent JSON file from the Drive folder and imports it |
+| `exportToDoc()` | Creates a formatted Google Doc with categories as headings and links as bullet points |
+| `importFromDoc()` | Parses a "DMS Categories" Doc and sends it to the DMS import API |
+| `setupTeamFolder()` | Creates the shared Drive folder and optionally shares it with colleagues |
+
+### Setup steps
+
+**1. Create the Apps Script project**
+1. Go to **https://script.google.com** → sign in
+2. Click **New project** → rename it to **WP-FOSS DMS**
+
+**2. Paste the full script**
+1. Delete all existing content in `Code.gs`
+2. Paste the complete script (included below in this guide)
+3. Change `API_URL` on line 14:
+   - Production: `'https://fundibora.ke'`
+
+**3. Store credentials in Script Properties**
+1. Click ⚙️ **Project Settings** → scroll to **Script Properties** → **Add script property**
+2. Add:
+   - `DMS_USERNAME` = `dms-script` (the service account username)
+   - `DMS_PASSWORD` = the service account's password
+3. Click **Save script properties**
+
+The script calls `POST /api/auth/signin` before every run to get a fresh JWT. The JWT is cached in memory for the duration of one script execution.
+
+**4. First-time authorization**
+1. Select `setupTeamFolder` from the function dropdown → click ▶ **Run**
+2. Google prompts for authorization → click **Review permissions** → select your account → **Allow**
+3. This grants the script access to Drive, Sheets, and Docs — it does so once only
+
+**5. Run exports from the editor or the Sheet menu**
+- In the editor: select any function from the dropdown → click ▶ Run
+- Or open the "DMS Categories" spreadsheet → look for the **DMS** menu in the top bar
+
+### Service account setup (dms-script user)
+
+The script authenticates as a dedicated service account rather than the main admin. To create this account:
+
+```sql
+-- 1. Generate a bcrypt hash first (in terminal):
+-- php -r "echo password_hash('YourScriptPassword', PASSWORD_BCRYPT) . PHP_EOL;"
+
+-- 2. Create the service account (organization_id = NULL = sees all org categories)
+INSERT INTO users (username, email, password, organization_id, verified)
+VALUES ('dms-script', 'dms@internal.local', 'PASTE_60_CHAR_HASH_HERE', NULL, 1);
+SET @script_id = LAST_INSERT_ID();
+
+INSERT INTO user_roles (user_id, role) VALUES (@script_id, 'ROLE_ADMIN');
+```
+
+Then set `DMS_USERNAME = dms-script` and `DMS_PASSWORD = YourScriptPassword` in Script Properties.
+
+### If the admin password changes
+
+The Apps Script auto-logs in on every run. If the admin account password is changed:
+1. Go to **script.google.com** → WP-FOSS DMS project → ⚙️ Project Settings → Script Properties
+2. Update `DMS_PASSWORD` with the new password
+3. The next run will use the new credentials automatically
+
+---
+
 ## Redeployment Checklist
 
 Use this whenever you push updates to the live server.
@@ -470,6 +605,11 @@ Use this whenever you push updates to the live server.
 
 **Database schema changed** (new table or column added):
 - [ ] Run the new SQL in phpMyAdmin SQL tab
+
+**Google OAuth Client ID changed:**
+- [ ] Update `REACT_APP_GOOGLE_CLIENT_ID` in `document-management/.env.production`
+- [ ] Rebuild and redeploy the React frontend
+- [ ] Update the authorized JavaScript origins in the Google Cloud Console credentials
 
 ---
 

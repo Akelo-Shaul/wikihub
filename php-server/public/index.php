@@ -16,6 +16,8 @@ use App\Controllers\CategoryController;
 use App\Controllers\LinkController;
 use App\Controllers\OrganizationController;
 use App\Controllers\PasswordResetController;
+use App\Controllers\WikiHubController;
+use App\Controllers\WebhookController;
 
 // ── CORS ─────────────────────────────────────────────────────────────────────
 $allowedOrigin = $_ENV['CORS_ORIGIN'] ?? 'http://localhost:3000';
@@ -65,6 +67,12 @@ $params = [];
 if ($method === 'POST' && $path === '/auth/signin') {
     (new AuthController())->signin();
 
+} elseif ($method === 'POST' && $path === '/auth/google/signin') {
+    (new AuthController())->googleSignin();
+
+} elseif ($method === 'POST' && $path === '/auth/google/link') {
+    (new AuthController())->googleLink();
+
 } elseif ($method === 'POST' && $path === '/auth/signup') {
     (new AuthController())->signup();
 
@@ -78,6 +86,9 @@ if ($method === 'POST' && $path === '/auth/signin') {
     (new PasswordResetController())->resetPassword();
 
 // ── Admin routes ──────────────────────────────────────────────────────────────
+} elseif ($method === 'GET' && $path === '/users/org-emails') {
+    (new AdminController())->getOrgMemberEmails();
+
 } elseif ($method === 'GET' && $path === '/admin/users') {
     (new AdminController())->getUsers();
 
@@ -96,7 +107,22 @@ if ($method === 'POST' && $path === '/auth/signin') {
 } elseif ($method === 'POST' && routeMatch('/admin/users/{id}/reset-password', $path, $params)) {
     (new AdminController())->resetUserPassword((int) $params['id']);
 
+} elseif ($method === 'GET' && $path === '/admin/organizations-with-users') {
+    (new AdminController())->getOrganizationsWithUsers();
+
+} elseif ($method === 'GET' && $path === '/admin/pending-organizations') {
+    (new AdminController())->getPendingOrganizations();
+
+} elseif ($method === 'POST' && routeMatch('/admin/verify-organization/{id}', $path, $params)) {
+    (new AdminController())->verifyOrganization((int) $params['id']);
+
+} elseif ($method === 'POST' && routeMatch('/admin/promote-superadmin/{id}', $path, $params)) {
+    (new AdminController())->promoteToSuperAdmin((int) $params['id']);
+
 // ── Organization routes ───────────────────────────────────────────────────────
+} elseif ($method === 'GET' && $path === '/organizations/public') {
+    (new OrganizationController())->listPublic();
+
 } elseif ($method === 'GET' && $path === '/organizations') {
     (new OrganizationController())->index();
 
@@ -131,8 +157,14 @@ if ($method === 'POST' && $path === '/auth/signin') {
 } elseif ($method === 'GET' && $path === '/categories/export') {
     (new CategoryController())->exportCategories();
 
+} elseif ($method === 'POST' && $path === '/categories/import/check') {
+    (new CategoryController())->checkImportConflicts();
+
 } elseif ($method === 'POST' && $path === '/categories/import') {
     (new CategoryController())->importCategories();
+
+} elseif ($method === 'POST' && $path === '/categories/import/undo') {
+    (new CategoryController())->undoImport();
 
 } elseif ($method === 'POST' && $path === '/categories/bulk') {
     (new CategoryController())->bulkAction();
@@ -161,6 +193,25 @@ if ($method === 'POST' && $path === '/auth/signin') {
 
 } elseif ($method === 'DELETE' && routeMatch('/links/{id}', $path, $params)) {
     (new LinkController())->delete((int) $params['id']);
+ 
+// ── WikiHub routes ────────────────────────────────────────────────────────────
+} elseif ($method === 'POST' && $path === '/wikihub/setup') {
+    (new WikiHubController())->setup();
+
+} elseif ($method === 'POST' && routeMatch('/wikihub/sync/category/{id}', $path, $params)) {
+    (new WikiHubController())->syncCategory((int) $params['id']);
+
+} elseif ($method === 'POST' && routeMatch('/wikihub/sync/link/{id}', $path, $params)) {
+    (new WikiHubController())->syncLink((int) $params['id']);
+
+} elseif ($method === 'GET' && $path === '/wikihub/discrepancies') {
+    (new WikiHubController())->checkDiscrepancies();
+
+} elseif ($method === 'POST' && $path === '/wikihub/import') {
+    (new WikiHubController())->importFromDrive();
+
+} elseif ($method === 'POST' && $path === '/webhooks/drive') {
+    (new WebhookController())->handleDriveChange();
 
 // ── 404 ───────────────────────────────────────────────────────────────────────
 } else {

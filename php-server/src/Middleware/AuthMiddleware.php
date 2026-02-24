@@ -59,13 +59,25 @@ class AuthMiddleware
     }
 
     /**
-     * Like authenticate() but also enforces ROLE_ADMIN.
+     * Enforces ROLE_ADMIN.
      */
     public static function requireAdmin(): array
     {
         $user = self::authenticate();
-        if (!in_array('ROLE_ADMIN', $user['roles'])) {
+        if (!in_array('ROLE_ADMIN', $user['roles']) && !in_array('ROLE_SUPER_ADMIN', $user['roles'])) {
             jsonError('Access denied: admin role required', 403);
+        }
+        return $user;
+    }
+
+    /**
+     * Enforces ROLE_SUPER_ADMIN.
+     */
+    public static function requireSuperAdmin(): array
+    {
+        $user = self::authenticate();
+        if (!in_array('ROLE_SUPER_ADMIN', $user['roles'])) {
+            jsonError('Access denied: super admin role required', 403);
         }
         return $user;
     }

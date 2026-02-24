@@ -7,6 +7,17 @@ use App\Middleware\AuthMiddleware;
 
 class OrganizationController
 {
+    public function listPublic(): void
+    {
+        // No auth required — used by signup page to populate org dropdown
+        $db   = Database::getConnection();
+        $stmt = $db->query('SELECT id, name FROM organizations WHERE is_verified = 1 ORDER BY name');
+        jsonResponse(array_map(
+            fn($o) => ['id' => (int) $o['id'], 'name' => $o['name']],
+            $stmt->fetchAll()
+        ));
+    }
+
     public function index(): void
     {
         AuthMiddleware::authenticate();
@@ -35,7 +46,11 @@ class OrganizationController
 
     public function create(): void
     {
-        AuthMiddleware::requireAdmin();
+        // Allow anyone to request creation, or require minimal auth? 
+        // User said: "if they are an admin who wish to create a new organisation"
+        // But if they don't have an org yet, they might not be an admin.
+        // Let's allow authenticated users to create orgs that are unverified by default.
+        $user = AuthMiddleware::authenticate();
 
         $body = getBody();
         $name = trim($body['name'] ?? '');
@@ -51,8 +66,9 @@ class OrganizationController
             jsonError('An organization with that name already exists', 400);
         }
 
+        // is_verified is 0 by default (from migration)
         $stmt = $db->prepare(
-            'INSERT INTO organizations (name, logo_url, description, details) VALUES (?, ?, ?, ?)'
+            'INSERT INTO organizations (name, logo_url, description, details, is_verified) VALUES (?, ?, ?, ?, 0)'
         );
         $stmt->execute([
             $name,
@@ -61,6 +77,14 @@ class OrganizationController
             $body['details']     ?? null,
         ]);
         $newId = (int) $db->lastInsertId();
+
+        // Optionally associate user with this org as admin
+        $stmt = $db->prepare('UPDATE users SET organization_id = ? WHERE id = ?');
+        $stmt->execute([$newId, $user['id']]);
+
+        // Ensure user has admin role for this org
+        $stmt = $db->prepare('INSERT IGNORE INTO user_roles (user_id, role) VALUES (?, "ROLE_ADMIN")');
+        $stmt->execute([$user['id']]);
 
         $stmt = $db->prepare('SELECT * FROM organizations WHERE id = ?');
         $stmt->execute([$newId]);

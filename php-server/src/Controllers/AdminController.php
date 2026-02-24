@@ -7,25 +7,123 @@ use App\Middleware\AuthMiddleware;
 
 class AdminController
 {
+    /**
+     * List users: super admin sees all; org admin sees only users in their organization.
+     */
     public function getUsers(): void
     {
-        AuthMiddleware::requireAdmin();
-
+        $user = AuthMiddleware::requireAdmin();
         $db   = Database::getConnection();
-        $stmt = $db->query(
-            'SELECT u.id, u.username, u.email, u.verified, u.organization_id,
-                    o.name AS org_name, o.logo_url, o.description, o.details,
+
+        $sql = 'SELECT u.id, u.username, u.email, u.verified, u.organization_id,
+                    o.name AS org_name, o.logo_url, o.description, o.details, o.is_verified AS org_is_verified,
                     GROUP_CONCAT(r.role) AS roles_str
              FROM users u
              LEFT JOIN organizations o ON u.organization_id = o.id
              LEFT JOIN user_roles r ON u.id = r.user_id
-             GROUP BY u.id, u.username, u.email, u.verified,
-                      u.organization_id, o.name, o.logo_url, o.description, o.details
-             ORDER BY u.id'
-        );
+             WHERE 1=1';
+        $params = [];
+
+        if (!in_array('ROLE_SUPER_ADMIN', $user['roles'])) {
+            $sql .= ' AND u.organization_id = ?';
+            $params[] = $user['organization_id'];
+        }
+
+        $sql .= ' GROUP BY u.id, u.username, u.email, u.verified,
+                      u.organization_id, o.name, o.logo_url, o.description, o.details, o.is_verified
+             ORDER BY o.name, u.username';
+
+        $stmt = $params ? $db->prepare($sql) : $db->query($sql);
+        if ($params) {
+            $stmt->execute($params);
+        }
         $users = $stmt->fetchAll();
 
         jsonResponse(array_map([$this, 'formatUser'], $users));
+    }
+
+    /**
+     * Super admin only: list all organizations with their users (for dashboard).
+     */
+    public function getOrganizationsWithUsers(): void
+    {
+        AuthMiddleware::requireSuperAdmin();
+        $db = Database::getConnection();
+
+        $stmt = $db->query(
+            'SELECT id, name, logo_url, description, is_verified, created_at FROM organizations ORDER BY name'
+        );
+        $orgs = $stmt->fetchAll();
+
+        $usersStmt = $db->prepare(
+            'SELECT u.id, u.username, u.email, u.verified, u.organization_id,
+                    GROUP_CONCAT(r.role) AS roles_str
+             FROM users u
+             LEFT JOIN user_roles r ON u.id = r.user_id
+             WHERE u.organization_id = ?
+             GROUP BY u.id, u.username, u.email, u.verified, u.organization_id
+             ORDER BY u.username'
+        );
+
+        $result = [];
+        foreach ($orgs as $org) {
+            $usersStmt->execute([$org['id']]);
+            $users = $usersStmt->fetchAll();
+            $result[] = [
+                'id'          => (int) $org['id'],
+                'name'        => $org['name'],
+                'logoUrl'     => $org['logo_url'],
+                'description' => $org['description'],
+                'isVerified'  => (bool) ($org['is_verified'] ?? false),
+                'createdAt'   => $org['created_at'],
+                'users'       => array_map(function ($u) {
+                    return [
+                        'id'       => (int) $u['id'],
+                        'username' => $u['username'],
+                        'email'    => $u['email'],
+                        'verified' => (bool) $u['verified'],
+                        'roles'    => $u['roles_str'] ? explode(',', $u['roles_str']) : ['ROLE_USER'],
+                    ];
+                }, $users),
+            ];
+        }
+
+        jsonResponse($result);
+    }
+
+    public function getPendingOrganizations(): void
+    {
+        AuthMiddleware::requireSuperAdmin();
+
+        $db = Database::getConnection();
+        $stmt = $db->query('SELECT * FROM organizations WHERE is_verified = 0 ORDER BY id DESC');
+        jsonResponse($stmt->fetchAll());
+    }
+
+    public function verifyOrganization(int $id): void
+    {
+        AuthMiddleware::requireSuperAdmin();
+
+        $db = Database::getConnection();
+        $stmt = $db->prepare('UPDATE organizations SET is_verified = 1 WHERE id = ?');
+        $stmt->execute([$id]);
+
+        if ($stmt->rowCount() === 0) {
+            jsonError('Organization not found or already verified', 404);
+        }
+
+        jsonResponse(['message' => 'Organization verified successfully!']);
+    }
+
+    public function promoteToSuperAdmin(int $id): void
+    {
+        AuthMiddleware::requireSuperAdmin();
+
+        $db = Database::getConnection();
+        $stmt = $db->prepare('INSERT INTO user_roles (user_id, role) VALUES (?, "ROLE_SUPER_ADMIN") ON DUPLICATE KEY UPDATE role = "ROLE_SUPER_ADMIN"');
+        $stmt->execute([$id]);
+
+        jsonResponse(['message' => 'User promoted to Super Admin successfully!']);
     }
 
     public function createUser(): void
@@ -58,6 +156,9 @@ class AdminController
 
         $hashed = password_hash($password, PASSWORD_BCRYPT);
         $orgId  = $admin['organization_id'] ?? null;
+        if (in_array('ROLE_SUPER_ADMIN', $admin['roles']) && isset($body['organizationId'])) {
+            $orgId = $body['organizationId'] ? (int) $body['organizationId'] : null;
+        }
 
         $stmt = $db->prepare(
             'INSERT INTO users (username, email, password, verified, organization_id) VALUES (?, ?, ?, 1, ?)'
@@ -73,16 +174,33 @@ class AdminController
         jsonResponse(['message' => 'User created successfully!'], 201);
     }
 
+    /**
+     * Verify user. Super admin: also verifies the user's organization if set.
+     * Org admin: may only verify users in their organization.
+     */
     public function verifyUser(int $id): void
     {
-        AuthMiddleware::requireAdmin();
+        $admin = AuthMiddleware::requireAdmin();
+        $db    = Database::getConnection();
 
-        $db   = Database::getConnection();
-        $stmt = $db->prepare('UPDATE users SET verified = 1 WHERE id = ?');
+        $stmt = $db->prepare('SELECT id, organization_id FROM users WHERE id = ?');
         $stmt->execute([$id]);
-
-        if ($stmt->rowCount() === 0) {
+        $target = $stmt->fetch();
+        if (!$target) {
             jsonError('User not found', 404);
+        }
+
+        if (!in_array('ROLE_SUPER_ADMIN', $admin['roles'])) {
+            if ((int) $target['organization_id'] !== (int) $admin['organization_id']) {
+                jsonError('You can only verify users in your organization', 403);
+            }
+        }
+
+        $db->prepare('UPDATE users SET verified = 1 WHERE id = ?')->execute([$id]);
+
+        if (in_array('ROLE_SUPER_ADMIN', $admin['roles']) && $target['organization_id']) {
+            $db->prepare('UPDATE organizations SET is_verified = 1 WHERE id = ?')
+               ->execute([$target['organization_id']]);
         }
 
         jsonResponse(['message' => 'User verified successfully!']);
@@ -90,8 +208,7 @@ class AdminController
 
     public function updateRole(int $id): void
     {
-        AuthMiddleware::requireAdmin();
-
+        $admin = AuthMiddleware::requireAdmin();
         $body  = getBody();
         $roles = $body['roles'] ?? [];
 
@@ -100,15 +217,21 @@ class AdminController
         }
 
         $db   = Database::getConnection();
-        $stmt = $db->prepare('SELECT id FROM users WHERE id = ?');
+        $stmt = $db->prepare('SELECT id, organization_id FROM users WHERE id = ?');
         $stmt->execute([$id]);
-        if (!$stmt->fetch()) {
+        $target = $stmt->fetch();
+        if (!$target) {
             jsonError('User not found', 404);
+        }
+
+        if (!in_array('ROLE_SUPER_ADMIN', $admin['roles'])) {
+            if ((int) $target['organization_id'] !== (int) $admin['organization_id']) {
+                jsonError('You can only update roles for users in your organization', 403);
+            }
         }
 
         $stmt = $db->prepare('DELETE FROM user_roles WHERE user_id = ?');
         $stmt->execute([$id]);
-
         foreach ($roles as $role) {
             $stmt = $db->prepare('INSERT INTO user_roles (user_id, role) VALUES (?, ?)');
             $stmt->execute([$id, $role]);
@@ -119,24 +242,32 @@ class AdminController
 
     public function deleteUser(int $id): void
     {
-        AuthMiddleware::requireAdmin();
+        $admin = AuthMiddleware::requireAdmin();
+        $db    = Database::getConnection();
 
-        $db   = Database::getConnection();
-        $stmt = $db->prepare('DELETE FROM users WHERE id = ?');
+        $stmt = $db->prepare('SELECT id, organization_id FROM users WHERE id = ?');
         $stmt->execute([$id]);
-
-        if ($stmt->rowCount() === 0) {
+        $target = $stmt->fetch();
+        if (!$target) {
             jsonError('User not found', 404);
         }
+
+        if (!in_array('ROLE_SUPER_ADMIN', $admin['roles'])) {
+            if ((int) $target['organization_id'] !== (int) $admin['organization_id']) {
+                jsonError('You can only delete users in your organization', 403);
+            }
+        }
+
+        $stmt = $db->prepare('DELETE FROM users WHERE id = ?');
+        $stmt->execute([$id]);
 
         jsonResponse(['message' => 'User deleted successfully!']);
     }
 
     public function resetUserPassword(int $id): void
     {
-        AuthMiddleware::requireAdmin();
-
-        $body        = getBody();
+        $admin = AuthMiddleware::requireAdmin();
+        $body  = getBody();
         $newPassword = $body['newPassword'] ?? '';
 
         if (strlen($newPassword) < 6 || strlen($newPassword) > 40) {
@@ -144,10 +275,17 @@ class AdminController
         }
 
         $db   = Database::getConnection();
-        $stmt = $db->prepare('SELECT id FROM users WHERE id = ?');
+        $stmt = $db->prepare('SELECT id, organization_id FROM users WHERE id = ?');
         $stmt->execute([$id]);
-        if (!$stmt->fetch()) {
+        $target = $stmt->fetch();
+        if (!$target) {
             jsonError('User not found', 404);
+        }
+
+        if (!in_array('ROLE_SUPER_ADMIN', $admin['roles'])) {
+            if ((int) $target['organization_id'] !== (int) $admin['organization_id']) {
+                jsonError('You can only reset password for users in your organization', 403);
+            }
         }
 
         $hashed = password_hash($newPassword, PASSWORD_BCRYPT);
@@ -155,6 +293,25 @@ class AdminController
         $stmt->execute([$hashed, $id]);
 
         jsonResponse(['message' => 'Password updated successfully.']);
+    }
+
+    public function getOrgMemberEmails(): void
+    {
+        $user = AuthMiddleware::authenticate();
+
+        if (!$user['organization_id']) {
+            jsonResponse(['emails' => []]);
+            return;
+        }
+
+        $db   = Database::getConnection();
+        $stmt = $db->prepare(
+            'SELECT email FROM users WHERE organization_id = ? AND verified = 1 ORDER BY username'
+        );
+        $stmt->execute([$user['organization_id']]);
+        $rows = $stmt->fetchAll();
+
+        jsonResponse(['emails' => array_column($rows, 'email')]);
     }
 
     private function formatUser(array $u): array
@@ -167,6 +324,7 @@ class AdminController
                 'logoUrl'     => $u['logo_url'],
                 'description' => $u['description'],
                 'details'     => $u['details'],
+                'isVerified'  => (bool) ($u['org_is_verified'] ?? false),
             ];
         }
 
@@ -175,7 +333,7 @@ class AdminController
             'username'     => $u['username'],
             'email'        => $u['email'],
             'verified'     => (bool) $u['verified'],
-            'roles'        => $u['roles_str'] ? explode(',', $u['roles_str']) : ['ROLE_USER'],
+            'roles'        => $u['roles_str'] ? array_values(array_unique(explode(',', $u['roles_str']))) : ['ROLE_USER'],
             'organization' => $org,
         ];
     }
