@@ -1,0 +1,52 @@
+# ── Environment / Secrets ─────────────────────────────────────
+.env
+.env.*
+!.env.example
+*.env
+
+# ── PHP backend ───────────────────────────────────────────────
+php-server/vendor/
+php-server/.env
+
+# ── React frontend ────────────────────────────────────────────
+document-management/node_modules/
+document-management/build/
+document-management/.env.local
+document-management/.env.development.local
+document-management/.env.test.local
+document-management/.env.production.local
+document-management/.env.production
+document-management/npm-debug.log*
+document-management/yarn-debug.log*
+document-management/yarn-error.log*
+
+# ── OS files ──────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ── Editor / IDE ──────────────────────────────────────────────
+.vscode/settings.json
+.idea/
+*.suo
+*.user
+
+# ── SQL files ─────────────────────────────────────────────────
+*.sql
+
+# ── Documents ─────────────────────────────────────────────────
+*.pdf
+*.doc
+*.docx
+*.xls
+*.xlsx
+*.csv
+*.txt
+*.ppt
+*.pptx
+*.odt
+*.ods
+
+# ── Logs ──────────────────────────────────────────────────────
+*.log
+logs/
