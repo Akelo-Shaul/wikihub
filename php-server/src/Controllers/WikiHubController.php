@@ -128,31 +128,43 @@ class WikiHubController
             // 2. Fetch Categories (Folders)
             $driveCats = $drive->listContents($folderId);
             $count = 0;
+            $importedCategoryIds = [];
 
             foreach ($driveCats['files'] ?? [] as $f) {
                 if ($f['mimeType'] !== 'application/vnd.google-apps.folder') continue;
 
-                // Check if already in DB
-                $stmt = $db->prepare('SELECT id FROM categories WHERE drive_folder_id = ?');
-                $stmt->execute([$f['id']]);
+                // Check by drive_folder_id first, then by title within the org
+                $stmt = $db->prepare('SELECT id FROM categories WHERE drive_folder_id = ? AND organization_id = ?');
+                $stmt->execute([$f['id'], $orgId]);
                 $catId = $stmt->fetchColumn();
 
                 if (!$catId) {
-                    $insert = $db->prepare('INSERT INTO categories (title, organization_id, drive_folder_id) VALUES (?, ?, ?)');
+                    $stmt = $db->prepare('SELECT id FROM categories WHERE title = ? AND organization_id = ?');
+                    $stmt->execute([$f['name'], $orgId]);
+                    $catId = $stmt->fetchColumn();
+                    if ($catId) {
+                        // Link existing category to drive folder
+                        $db->prepare('UPDATE categories SET drive_folder_id = ? WHERE id = ?')
+                           ->execute([$f['id'], $catId]);
+                    }
+                }
+
+                if (!$catId) {
+                    $insert = $db->prepare("INSERT INTO categories (title, organization_id, drive_folder_id, min_role) VALUES (?, ?, ?, 'ROLE_USER')");
                     $insert->execute([$f['name'], $orgId, $f['id']]);
-                    $catId = $db->lastInsertId();
+                    $catId = (int) $db->lastInsertId();
                     $count++;
                 }
+
+                $importedCategoryIds[] = (int) $catId;
 
                 // 3. Fetch Links (Shortcuts or Files)
                 $driveLinks = $drive->listContents($f['id']);
                 foreach ($driveLinks['files'] ?? [] as $l) {
-                    // Check if already in DB
                     $stmt = $db->prepare('SELECT id FROM links WHERE drive_item_id = ?');
                     $stmt->execute([$l['id']]);
                     if ($stmt->fetch()) continue;
 
-                    $url = null;
                     if ($l['mimeType'] === 'application/vnd.google-apps.shortcut') {
                         $url = "https://drive.google.com/open?id=" . ($l['shortcutDetails']['targetId'] ?? $l['id']);
                     } else {
@@ -164,7 +176,24 @@ class WikiHubController
                 }
             }
 
-            jsonResponse(['message' => "Import complete. Keyed $count new categories."]);
+            // Add all imported categories to the user's dashboard
+            if (!empty($importedCategoryIds)) {
+                $dashStmt = $db->prepare('SELECT dashboard_category_ids FROM users WHERE id = ?');
+                $dashStmt->execute([$user['id']]);
+                $dashRow = $dashStmt->fetch();
+                $raw = $dashRow['dashboard_category_ids'] ?? null;
+                $existing = ($raw !== null && $raw !== '') ? (json_decode($raw, true) ?? []) : [];
+                $existing = array_map('intval', $existing);
+                foreach ($importedCategoryIds as $cid) {
+                    if (!in_array($cid, $existing)) {
+                        $existing[] = $cid;
+                    }
+                }
+                $db->prepare('UPDATE users SET dashboard_category_ids = ? WHERE id = ?')
+                   ->execute([json_encode($existing), $user['id']]);
+            }
+
+            jsonResponse(['message' => "Import complete. Added $count new categories.", 'count' => $count]);
 
         } catch (Exception $e) {
             jsonError('Import failed: ' . $e->getMessage(), 500);

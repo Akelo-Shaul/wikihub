@@ -603,7 +603,7 @@ class CategoryController
 
     private function getLinksForCategory(PDO $db, int $categoryId, array $user): array
     {
-        $stmt = $db->prepare('SELECT * FROM links WHERE category_id = ? ORDER BY id');
+        $stmt = $db->prepare('SELECT * FROM links WHERE category_id = ? AND is_archived = 0 ORDER BY id');
         $stmt->execute([$categoryId]);
         $links = $stmt->fetchAll();
 

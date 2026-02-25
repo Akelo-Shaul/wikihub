@@ -141,10 +141,13 @@ class AuthController
             ? password_hash($password, PASSWORD_BCRYPT)
             : password_hash(bin2hex(random_bytes(16)), PASSWORD_BCRYPT);
 
+        // Google OAuth signups are auto-verified (identity confirmed by Google)
+        $verified = $hasGoogleToken ? 1 : 0;
+
         $stmt = $db->prepare(
-            'INSERT INTO users (username, email, password, organization_id, verified, google_id) VALUES (?, ?, ?, ?, 0, ?)'
+            'INSERT INTO users (username, email, password, organization_id, verified, google_id) VALUES (?, ?, ?, ?, ?, ?)'
         );
-        $stmt->execute([$username, $email, $hashed, $orgId, $googleId]);
+        $stmt->execute([$username, $email, $hashed, $orgId, $verified, $googleId]);
         $userId = (int) $db->lastInsertId();
 
         // Creating a new org → register as admin; joining existing org → register as user

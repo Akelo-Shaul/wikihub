@@ -18,6 +18,7 @@ use App\Controllers\OrganizationController;
 use App\Controllers\PasswordResetController;
 use App\Controllers\WikiHubController;
 use App\Controllers\WebhookController;
+use App\Controllers\FeedbackController;
 
 // ── CORS ─────────────────────────────────────────────────────────────────────
 $allowedOrigin = $_ENV['CORS_ORIGIN'] ?? 'http://localhost:3000';
@@ -188,6 +189,15 @@ if ($method === 'POST' && $path === '/auth/signin') {
 } elseif ($method === 'POST' && routeMatch('/links/category/{categoryId}', $path, $params)) {
     (new LinkController())->create((int) $params['categoryId']);
 
+} elseif ($method === 'GET' && $path === '/links/archived') {
+    (new LinkController())->getArchived();
+
+} elseif ($method === 'POST' && routeMatch('/links/{id}/archive', $path, $params)) {
+    (new LinkController())->archive((int) $params['id']);
+
+} elseif ($method === 'POST' && routeMatch('/links/{id}/restore', $path, $params)) {
+    (new LinkController())->restore((int) $params['id']);
+
 } elseif ($method === 'PUT' && routeMatch('/links/{id}', $path, $params)) {
     (new LinkController())->update((int) $params['id']);
 
@@ -212,6 +222,13 @@ if ($method === 'POST' && $path === '/auth/signin') {
 
 } elseif ($method === 'POST' && $path === '/webhooks/drive') {
     (new WebhookController())->handleDriveChange();
+
+// ── Feedback routes ───────────────────────────────────────────────────────────
+} elseif ($method === 'POST' && $path === '/feedback') {
+    (new FeedbackController())->submit();
+
+} elseif ($method === 'GET' && $path === '/feedback') {
+    (new FeedbackController())->list();
 
 // ── 404 ───────────────────────────────────────────────────────────────────────
 } else {

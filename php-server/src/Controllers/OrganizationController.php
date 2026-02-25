@@ -9,7 +9,7 @@ class OrganizationController
 {
     public function listPublic(): void
     {
-        // No auth required — used by signup page to populate org dropdown
+        AuthMiddleware::authenticate();
         $db   = Database::getConnection();
         $stmt = $db->query('SELECT id, name FROM organizations WHERE is_verified = 1 ORDER BY name');
         jsonResponse(array_map(

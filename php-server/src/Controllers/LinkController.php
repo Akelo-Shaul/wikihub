@@ -77,6 +77,65 @@ class LinkController
         jsonResponse(['message' => 'Link deleted successfully!']);
     }
 
+    public function archive(int $id): void
+    {
+        AuthMiddleware::authenticate();
+        $db   = Database::getConnection();
+        $stmt = $db->prepare('UPDATE links SET is_archived = 1 WHERE id = ?');
+        $stmt->execute([$id]);
+        if ($stmt->rowCount() === 0) { jsonError('Link not found', 404); }
+        jsonResponse(['message' => 'Link archived']);
+    }
+
+    public function restore(int $id): void
+    {
+        AuthMiddleware::authenticate();
+        $db   = Database::getConnection();
+        $stmt = $db->prepare('UPDATE links SET is_archived = 0 WHERE id = ?');
+        $stmt->execute([$id]);
+        if ($stmt->rowCount() === 0) { jsonError('Link not found', 404); }
+        jsonResponse(['message' => 'Link restored']);
+    }
+
+    public function getArchived(): void
+    {
+        $user  = AuthMiddleware::authenticate();
+        $db    = Database::getConnection();
+        $orgId = $user['organization_id'] ?? null;
+
+        if ($orgId) {
+            $stmt = $db->prepare(
+                'SELECT l.id, l.title, l.url, l.description, l.category_id,
+                        c.title AS category_title
+                 FROM links l
+                 JOIN categories c ON c.id = l.category_id
+                 WHERE l.is_archived = 1 AND c.organization_id = ?
+                 ORDER BY c.title, l.title'
+            );
+            $stmt->execute([$orgId]);
+        } else {
+            $stmt = $db->prepare(
+                'SELECT l.id, l.title, l.url, l.description, l.category_id,
+                        c.title AS category_title
+                 FROM links l
+                 JOIN categories c ON c.id = l.category_id
+                 WHERE l.is_archived = 1
+                 ORDER BY c.title, l.title'
+            );
+            $stmt->execute();
+        }
+
+        $rows = $stmt->fetchAll();
+        jsonResponse(array_map(fn($r) => [
+            'id'            => (int) $r['id'],
+            'title'         => $r['title'],
+            'url'           => $r['url'],
+            'description'   => $r['description'],
+            'categoryId'    => (int) $r['category_id'],
+            'categoryTitle' => $r['category_title'],
+        ], $rows));
+    }
+
     public function updateOrder(int $categoryId): void
     {
         $user    = AuthMiddleware::authenticate();
