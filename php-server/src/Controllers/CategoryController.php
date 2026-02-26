@@ -65,6 +65,7 @@ class CategoryController
         $user  = AuthMiddleware::requireAdmin();
         $body  = getBody();
         $title = trim($body['title'] ?? '');
+        $desc  = trim($body['description'] ?? '');
 
         if (!$title) {
             jsonError('Title is required', 400);
@@ -72,8 +73,8 @@ class CategoryController
 
         $db    = Database::getConnection();
         $orgId = $user['organization_id'] ?? null;
-        $stmt  = $db->prepare("INSERT INTO categories (title, organization_id, min_role) VALUES (?, ?, 'ROLE_USER')");
-        $stmt->execute([$title, $orgId]);
+        $stmt  = $db->prepare("INSERT INTO categories (title, description, organization_id, min_role) VALUES (?, ?, ?, 'ROLE_USER')");
+        $stmt->execute([$title, $desc ?: null, $orgId]);
         $categoryId = (int) $db->lastInsertId();
 
         // Auto-add to creator's dashboard
@@ -91,14 +92,34 @@ class CategoryController
         $user  = AuthMiddleware::requireAdmin();
         $body  = getBody();
         $title = trim($body['title'] ?? '');
+        $desc  = array_key_exists('description', $body)
+                     ? trim($body['description'])
+                     : null;
 
         if (!$title) {
             jsonError('Title is required', 400);
         }
 
-        $db   = Database::getConnection();
-        $stmt = $db->prepare('UPDATE categories SET title = ? WHERE id = ?');
-        $stmt->execute([$title, $id]);
+        $db = Database::getConnection();
+
+        // Org admins may only rename their own org's categories
+        if (!in_array('ROLE_SUPER_ADMIN', $user['roles'])) {
+            $check = $db->prepare('SELECT organization_id FROM categories WHERE id = ?');
+            $check->execute([$id]);
+            $row = $check->fetch();
+            if (!$row || $row['organization_id'] === null
+                      || (int) $row['organization_id'] !== (int) $user['organization_id']) {
+                jsonError('Category not found', 404);
+            }
+        }
+
+        if ($desc !== null) {
+            $stmt = $db->prepare('UPDATE categories SET title = ?, description = ? WHERE id = ?');
+            $stmt->execute([$title, $desc ?: null, $id]);
+        } else {
+            $stmt = $db->prepare('UPDATE categories SET title = ? WHERE id = ?');
+            $stmt->execute([$title, $id]);
+        }
 
         if ($stmt->rowCount() === 0) {
             // Check if category exists
@@ -199,9 +220,20 @@ class CategoryController
 
     public function delete(int $id): void
     {
-        AuthMiddleware::requireAdmin();
-
+        $user = AuthMiddleware::requireAdmin();
         $db   = Database::getConnection();
+
+        // Org admins may only delete their own org's categories
+        if (!in_array('ROLE_SUPER_ADMIN', $user['roles'])) {
+            $check = $db->prepare('SELECT organization_id FROM categories WHERE id = ?');
+            $check->execute([$id]);
+            $row = $check->fetch();
+            if (!$row || $row['organization_id'] === null
+                      || (int) $row['organization_id'] !== (int) $user['organization_id']) {
+                jsonError('Category not found', 404);
+            }
+        }
+
         $stmt = $db->prepare('DELETE FROM categories WHERE id = ?');
         $stmt->execute([$id]);
 
@@ -538,8 +570,14 @@ class CategoryController
 
         if ($action === 'delete') {
             $placeholders = implode(',', array_fill(0, count($ids), '?'));
-            $stmt         = $db->prepare("DELETE FROM categories WHERE id IN ({$placeholders})");
-            $stmt->execute($ids);
+            if (in_array('ROLE_SUPER_ADMIN', $user['roles'])) {
+                $stmt = $db->prepare("DELETE FROM categories WHERE id IN ({$placeholders})");
+                $stmt->execute($ids);
+            } else {
+                // Scope to admin's org — silently skips any IDs that don't belong to it
+                $stmt = $db->prepare("DELETE FROM categories WHERE id IN ({$placeholders}) AND organization_id = ?");
+                $stmt->execute(array_merge($ids, [$user['organization_id']]));
+            }
             jsonResponse(['message' => 'Categories deleted!', 'deleted' => $stmt->rowCount()]);
         }
 
@@ -628,19 +666,21 @@ class CategoryController
         }
 
         return array_map(fn($l) => [
-            'id'    => (int) $l['id'],
-            'title' => $l['title'],
-            'url'   => $l['url'],
+            'id'          => (int) $l['id'],
+            'title'       => $l['title'],
+            'url'         => $l['url'],
+            'description' => $l['description'] ?? null,
         ], $links);
     }
 
     private function formatCategory(array $cat, PDO $db, array $user): array
     {
         return [
-            'id'      => (int) $cat['id'],
-            'title'   => $cat['title'],
-            'minRole' => $cat['min_role'],
-            'links'   => $this->getLinksForCategory($db, (int) $cat['id'], $user),
+            'id'          => (int) $cat['id'],
+            'title'       => $cat['title'],
+            'description' => $cat['description'] ?? null,
+            'minRole'     => $cat['min_role'],
+            'links'       => $this->getLinksForCategory($db, (int) $cat['id'], $user),
         ];
     }
 

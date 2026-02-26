@@ -9,7 +9,13 @@ class PasswordResetController
 {
     private function cleanup(\PDO $db): void
     {
-        $db->exec("DELETE FROM password_reset_tokens WHERE created_at < NOW() - INTERVAL 10 MINUTE");
+        // Handles both: classic tokens (no expires_at, expire after 10 min) and
+        // long-lived tokens (invite/admin-reset with explicit expires_at)
+        $db->exec(
+            "DELETE FROM password_reset_tokens
+             WHERE (expires_at IS NULL     AND created_at < NOW() - INTERVAL 10 MINUTE)
+                OR (expires_at IS NOT NULL AND expires_at  < NOW())"
+        );
     }
 
     public function forgotPassword(): void
@@ -80,11 +86,13 @@ class PasswordResetController
         // Cleanup expired tokens first
         $this->cleanup($db);
 
-        // Find a valid (non-expired) token
+        // Find a valid (non-expired) token — works for both classic 10-min tokens
+        // and long-lived invite/admin-reset tokens that carry an explicit expires_at
         $stmt = $db->prepare(
             'SELECT * FROM password_reset_tokens
              WHERE token = ?
-               AND created_at > NOW() - INTERVAL 10 MINUTE'
+               AND ((expires_at IS NULL     AND created_at > NOW() - INTERVAL 10 MINUTE)
+                 OR (expires_at IS NOT NULL AND expires_at  > NOW()))'
         );
         $stmt->execute([$token]);
         $row = $stmt->fetch();

@@ -9,6 +9,11 @@ use Firebase\JWT\Key;
 
 class AuthController
 {
+    // Account lockout: 5 failures within a 15-minute window triggers a lockout.
+    // The lockout window slides from the most recent failure.
+    private const RATE_MAX_ATTEMPTS = 5;
+    private const RATE_WINDOW_SECS  = 15 * 60; // 15 minutes
+
     public function signin(): void
     {
         $body       = getBody();
@@ -19,7 +24,11 @@ class AuthController
             jsonError('Username/email and password are required', 400);
         }
 
-        $db   = Database::getConnection();
+        $db = Database::getConnection();
+        $ip = $this->clientIp();
+
+        $this->enforceLoginRateLimit($db, $identifier, $ip);
+
         $stmt = $db->prepare(
             'SELECT u.*, GROUP_CONCAT(r.role) AS roles_str
              FROM users u
@@ -31,8 +40,11 @@ class AuthController
         $user = $stmt->fetch();
 
         if (!$user || !password_verify($password, $user['password'])) {
+            $this->recordFailedAttempt($db, $identifier, $ip);
             jsonError('Bad credentials', 401);
         }
+
+        $this->clearFailedAttempts($db, $identifier);
 
         if (!(bool) $user['verified']) {
             jsonError(
@@ -73,8 +85,6 @@ class AuthController
         $username     = trim($body['username'] ?? '');
         $email        = trim($body['email']    ?? '');
         $password     = $body['password']      ?? '';
-        $orgId        = isset($body['organizationId']) ? (int) $body['organizationId'] : null;
-        $createNewOrg = !empty($body['createNewOrg']);
         $newOrgName   = trim($body['newOrgName'] ?? '');
 
         if (strlen($username) < 3 || strlen($username) > 20) {
@@ -87,30 +97,22 @@ class AuthController
         if (!$hasGoogleToken && (strlen($password) < 6 || strlen($password) > 40)) {
             jsonError('Password must be between 6 and 40 characters', 400);
         }
+        if (strlen($newOrgName) < 1) {
+            jsonError('Organization name is required', 400);
+        }
 
         $db = Database::getConnection();
 
-        if ($createNewOrg) {
-            if (strlen($newOrgName) < 1) {
-                jsonError('Organization name is required when creating a new organization', 400);
-            }
-            $stmt = $db->prepare('SELECT id FROM organizations WHERE name = ?');
-            $stmt->execute([$newOrgName]);
-            if ($stmt->fetch()) {
-                jsonError('An organization with that name already exists', 400);
-            }
-            $stmt = $db->prepare(
-                'INSERT INTO organizations (name, logo_url, description, details, is_verified) VALUES (?, NULL, NULL, NULL, 0)'
-            );
-            $stmt->execute([$newOrgName]);
-            $orgId = (int) $db->lastInsertId();
-        } elseif ($orgId) {
-            $stmt = $db->prepare('SELECT id FROM organizations WHERE id = ?');
-            $stmt->execute([$orgId]);
-            if (!$stmt->fetch()) {
-                jsonError('Organization not found', 400);
-            }
+        $stmt = $db->prepare('SELECT id FROM organizations WHERE name = ?');
+        $stmt->execute([$newOrgName]);
+        if ($stmt->fetch()) {
+            jsonError('An organization with that name already exists', 400);
         }
+        $stmt = $db->prepare(
+            'INSERT INTO organizations (name, logo_url, description, details, is_verified) VALUES (?, NULL, NULL, NULL, 0)'
+        );
+        $stmt->execute([$newOrgName]);
+        $orgId = (int) $db->lastInsertId();
 
         $stmt = $db->prepare('SELECT id FROM users WHERE username = ?');
         $stmt->execute([$username]);
@@ -141,7 +143,8 @@ class AuthController
             ? password_hash($password, PASSWORD_BCRYPT)
             : password_hash(bin2hex(random_bytes(16)), PASSWORD_BCRYPT);
 
-        // Google OAuth signups are auto-verified (identity confirmed by Google)
+        // Auto-verify when signing up via Google OAuth — user is the founding org admin.
+        // Password signups require super admin verification before they can log in.
         $verified = $hasGoogleToken ? 1 : 0;
 
         $stmt = $db->prepare(
@@ -150,17 +153,12 @@ class AuthController
         $stmt->execute([$username, $email, $hashed, $orgId, $verified, $googleId]);
         $userId = (int) $db->lastInsertId();
 
-        // Creating a new org → register as admin; joining existing org → register as user
-        if ($createNewOrg && $orgId) {
-            $stmt = $db->prepare('INSERT INTO user_roles (user_id, role) VALUES (?, ?)');
-            $stmt->execute([$userId, 'ROLE_USER']);
-            $stmt->execute([$userId, 'ROLE_ADMIN']);
-        } else {
-            $stmt = $db->prepare('INSERT INTO user_roles (user_id, role) VALUES (?, ?)');
-            $stmt->execute([$userId, 'ROLE_USER']);
-        }
+        // Founding user of a new org is registered as both user and admin
+        $stmt = $db->prepare('INSERT INTO user_roles (user_id, role) VALUES (?, ?)');
+        $stmt->execute([$userId, 'ROLE_USER']);
+        $stmt->execute([$userId, 'ROLE_ADMIN']);
 
-        jsonResponse(['message' => 'User registered successfully!'], 200);
+        jsonResponse(['message' => 'User registered successfully!', 'verified' => (bool) $verified], 200);
     }
 
     public function signout(): void
@@ -276,44 +274,141 @@ class AuthController
         ]);
     }
 
+    public function googleUnlink(): void
+    {
+        $user = \App\Middleware\AuthMiddleware::authenticate();
+        $db   = Database::getConnection();
+
+        $db->prepare(
+            'UPDATE users SET google_id = NULL, google_refresh_token = NULL, drive_connected_email = NULL WHERE id = ?'
+        )->execute([$user['id']]);
+
+        jsonResponse(['message' => 'Google Drive disconnected successfully']);
+    }
+
     public function googleLink(): void
     {
         $user    = \App\Middleware\AuthMiddleware::authenticate();
         $body    = getBody();
         $idToken = trim($body['idToken'] ?? '');
-        $code    = trim($body['code'] ?? '');
+        $code    = trim($body['code']    ?? '');
 
         if (!$idToken && !$code) { jsonError('ID token or Authorization code required', 400); }
 
+        $googleId     = null;
+        $googleEmail  = null;
         $refreshToken = null;
+
         if ($code) {
-            $drive = new DriveService();
+            $drive  = new DriveService();
             $tokens = $drive->exchangeCode($code);
+
+            // Surface exchange errors clearly
+            if (!empty($tokens['error'])) {
+                $detail = $tokens['error_description'] ?? $tokens['error'];
+                jsonError('Google authorization failed: ' . $detail . '. Ensure "postmessage" is listed in Authorized redirect URIs in Google Cloud Console.', 401);
+            }
+
             if (isset($tokens['refresh_token'])) {
                 $refreshToken = $drive->encrypt($tokens['refresh_token']);
             }
+
+            // Prefer id_token from the exchange for identity verification
             if (isset($tokens['id_token'])) {
                 $idToken = $tokens['id_token'];
+            } elseif (isset($tokens['access_token'])) {
+                // Fallback: fetch identity via userinfo endpoint
+                $infoRes = @file_get_contents(
+                    'https://www.googleapis.com/oauth2/v3/userinfo?access_token=' . urlencode($tokens['access_token'])
+                );
+                $info = json_decode($infoRes ?: '{}', true);
+                if (!empty($info['sub'])) {
+                    $googleId    = $info['sub'];
+                    $googleEmail = $info['email'] ?? null;
+                }
             }
         }
 
-        $url      = 'https://oauth2.googleapis.com/tokeninfo?id_token=' . urlencode($idToken);
-        $response = @file_get_contents($url);
-        $payload  = json_decode($response ?: '{}', true);
-        if (!isset($payload['sub'])) { jsonError('Invalid Google token', 401); }
+        // If we don't yet have googleId, verify via tokeninfo
+        if (!$googleId) {
+            if (!$idToken) { jsonError('Could not verify Google account identity. Please try again.', 401); }
+            $url      = 'https://oauth2.googleapis.com/tokeninfo?id_token=' . urlencode($idToken);
+            $response = @file_get_contents($url);
+            $payload  = json_decode($response ?: '{}', true);
+            if (!isset($payload['sub'])) { jsonError('Invalid Google token', 401); }
+            $googleId    = $payload['sub'];
+            $googleEmail = $payload['email'] ?? null;
+        }
 
-        $googleId = $payload['sub'];
-        $db       = Database::getConnection();
+        $db = Database::getConnection();
 
         $stmt = $db->prepare('SELECT id FROM users WHERE google_id = ? AND id != ?');
         $stmt->execute([$googleId, $user['id']]);
         if ($stmt->fetch()) { jsonError('This Google account is already linked to another user', 409); }
 
         $stmt = $db->prepare('UPDATE users SET google_id = ?, google_refresh_token = ?, drive_connected_email = ? WHERE id = ?');
-        $stmt->execute([$googleId, $refreshToken, $payload['email'] ?? null, $user['id']]);
+        $stmt->execute([$googleId, $refreshToken, $googleEmail, $user['id']]);
 
-        jsonResponse(['message' => 'Google account linked successfully', 'email' => $payload['email'] ?? null]);
+        jsonResponse(['message' => 'Google account linked successfully', 'email' => $googleEmail]);
     }
+
+    // ── Rate limiting ─────────────────────────────────────────────────────────
+
+    private function clientIp(): string
+    {
+        $forwarded = $_SERVER['HTTP_X_FORWARDED_FOR'] ?? '';
+        if ($forwarded) {
+            return trim(explode(',', $forwarded)[0]);
+        }
+        return $_SERVER['REMOTE_ADDR'] ?? '0.0.0.0';
+    }
+
+    private function enforceLoginRateLimit(\PDO $db, string $identifier, string $ip): void
+    {
+        $cutoff = date('Y-m-d H:i:s', time() - self::RATE_WINDOW_SECS);
+
+        // Prune expired rows to keep the table small
+        $db->prepare('DELETE FROM login_attempts WHERE attempted_at < ?')
+           ->execute([$cutoff]);
+
+        // Count failures for this identifier within the current window
+        $stmt = $db->prepare(
+            'SELECT COUNT(*) FROM login_attempts
+             WHERE identifier = ? AND attempted_at >= ?'
+        );
+        $stmt->execute([strtolower($identifier), $cutoff]);
+
+        if ((int) $stmt->fetchColumn() >= self::RATE_MAX_ATTEMPTS) {
+            // Tell the user how long until the oldest failure ages out
+            $stmt = $db->prepare(
+                'SELECT MAX(attempted_at) FROM login_attempts WHERE identifier = ?'
+            );
+            $stmt->execute([strtolower($identifier)]);
+
+            $unlockAt = strtotime($stmt->fetchColumn()) + self::RATE_WINDOW_SECS;
+            $waitMins = (int) ceil(max(1, $unlockAt - time()) / 60);
+
+            jsonError(
+                'Too many failed login attempts. Please try again in '
+                    . $waitMins . ' minute' . ($waitMins === 1 ? '' : 's') . '.',
+                429
+            );
+        }
+    }
+
+    private function recordFailedAttempt(\PDO $db, string $identifier, string $ip): void
+    {
+        $db->prepare('INSERT INTO login_attempts (identifier, ip_address) VALUES (?, ?)')
+           ->execute([strtolower($identifier), $ip]);
+    }
+
+    private function clearFailedAttempts(\PDO $db, string $identifier): void
+    {
+        $db->prepare('DELETE FROM login_attempts WHERE identifier = ?')
+           ->execute([strtolower($identifier)]);
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
 
     private function verifyGoogleIdToken(string $idToken): array
     {

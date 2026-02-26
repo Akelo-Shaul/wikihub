@@ -74,6 +74,9 @@ if ($method === 'POST' && $path === '/auth/signin') {
 } elseif ($method === 'POST' && $path === '/auth/google/link') {
     (new AuthController())->googleLink();
 
+} elseif ($method === 'DELETE' && $path === '/auth/google/link') {
+    (new AuthController())->googleUnlink();
+
 } elseif ($method === 'POST' && $path === '/auth/signup') {
     (new AuthController())->signup();
 

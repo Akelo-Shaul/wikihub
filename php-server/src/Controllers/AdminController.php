@@ -4,6 +4,7 @@ namespace App\Controllers;
 
 use App\Database;
 use App\Middleware\AuthMiddleware;
+use App\Services\EmailService;
 
 class AdminController
 {
@@ -133,11 +134,25 @@ class AdminController
         $body     = getBody();
         $username = trim($body['username'] ?? '');
         $email    = trim($body['email']    ?? '');
-        $password = $body['password']      ?? '';
         $roles    = $body['roles']         ?? ['ROLE_USER'];
 
-        if (!$username || !$email || !$password) {
-            jsonError('Username, email, and password are required', 400);
+        // Reject unknown role strings
+        $allowedRoles = ['ROLE_USER', 'ROLE_ADMIN', 'ROLE_SUPER_ADMIN'];
+        foreach ($roles as $role) {
+            if (!in_array($role, $allowedRoles, true)) {
+                jsonError("Unknown role: {$role}", 400);
+            }
+        }
+        // Only super admins may grant ROLE_SUPER_ADMIN
+        if (in_array('ROLE_SUPER_ADMIN', $roles, true) && !in_array('ROLE_SUPER_ADMIN', $admin['roles'], true)) {
+            jsonError('Only super admins may grant the super admin role', 403);
+        }
+
+        if (!$username || !$email) {
+            jsonError('Username and email are required', 400);
+        }
+        if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            jsonError('Invalid email address', 400);
         }
 
         $db = Database::getConnection();
@@ -154,8 +169,9 @@ class AdminController
             jsonError('Email is already in use', 400);
         }
 
-        $hashed = password_hash($password, PASSWORD_BCRYPT);
-        $orgId  = $admin['organization_id'] ?? null;
+        // Random placeholder — user will set their own password via the invite link
+        $placeholderHash = password_hash(bin2hex(random_bytes(24)), PASSWORD_BCRYPT);
+        $orgId = $admin['organization_id'] ?? null;
         if (in_array('ROLE_SUPER_ADMIN', $admin['roles']) && isset($body['organizationId'])) {
             $orgId = $body['organizationId'] ? (int) $body['organizationId'] : null;
         }
@@ -163,7 +179,7 @@ class AdminController
         $stmt = $db->prepare(
             'INSERT INTO users (username, email, password, verified, organization_id) VALUES (?, ?, ?, 1, ?)'
         );
-        $stmt->execute([$username, $email, $hashed, $orgId]);
+        $stmt->execute([$username, $email, $placeholderHash, $orgId]);
         $userId = (int) $db->lastInsertId();
 
         foreach ($roles as $role) {
@@ -171,7 +187,30 @@ class AdminController
             $stmt->execute([$userId, $role]);
         }
 
-        jsonResponse(['message' => 'User created successfully!'], 201);
+        // Generate a 48-hour invite token reusing the password_reset_tokens table
+        $db->prepare('DELETE FROM password_reset_tokens WHERE email = ?')->execute([$email]);
+        $token     = bin2hex(random_bytes(32));
+        $expiresAt = date('Y-m-d H:i:s', time() + 48 * 3600);
+        $appUrl    = rtrim($_ENV['APP_URL'] ?? 'https://fundibora.ke', '/');
+        $setupUrl  = "{$appUrl}/reset-password?token={$token}";
+
+        $db->prepare(
+            'INSERT INTO password_reset_tokens (email, token, expires_at) VALUES (?, ?, ?)'
+        )->execute([$email, $token, $expiresAt]);
+
+        $emailSent = true;
+        try {
+            (new EmailService())->sendWelcomeEmail($email, $username, $setupUrl);
+        } catch (\Throwable $e) {
+            error_log('Welcome email failed: ' . $e->getMessage());
+            $emailSent = false;
+        }
+
+        $response = ['message' => 'User created successfully!', 'emailSent' => $emailSent];
+        if (!$emailSent) {
+            $response['setupUrl'] = $setupUrl; // let admin share the link manually
+        }
+        jsonResponse($response, 201);
     }
 
     /**
@@ -214,6 +253,18 @@ class AdminController
 
         if (empty($roles)) {
             jsonError('At least one role is required', 400);
+        }
+
+        // Reject unknown role strings
+        $allowedRoles = ['ROLE_USER', 'ROLE_ADMIN', 'ROLE_SUPER_ADMIN'];
+        foreach ($roles as $role) {
+            if (!in_array($role, $allowedRoles, true)) {
+                jsonError("Unknown role: {$role}", 400);
+            }
+        }
+        // Only super admins may grant ROLE_SUPER_ADMIN
+        if (in_array('ROLE_SUPER_ADMIN', $roles, true) && !in_array('ROLE_SUPER_ADMIN', $admin['roles'], true)) {
+            jsonError('Only super admins may grant the super admin role', 403);
         }
 
         $db   = Database::getConnection();
@@ -267,15 +318,9 @@ class AdminController
     public function resetUserPassword(int $id): void
     {
         $admin = AuthMiddleware::requireAdmin();
-        $body  = getBody();
-        $newPassword = $body['newPassword'] ?? '';
+        $db    = Database::getConnection();
 
-        if (strlen($newPassword) < 6 || strlen($newPassword) > 40) {
-            jsonError('Password must be between 6 and 40 characters', 400);
-        }
-
-        $db   = Database::getConnection();
-        $stmt = $db->prepare('SELECT id, organization_id FROM users WHERE id = ?');
+        $stmt = $db->prepare('SELECT id, email, username, organization_id FROM users WHERE id = ?');
         $stmt->execute([$id]);
         $target = $stmt->fetch();
         if (!$target) {
@@ -288,11 +333,34 @@ class AdminController
             }
         }
 
-        $hashed = password_hash($newPassword, PASSWORD_BCRYPT);
-        $stmt   = $db->prepare('UPDATE users SET password = ? WHERE id = ?');
-        $stmt->execute([$hashed, $id]);
+        if (empty($target['email'])) {
+            jsonError('This user has no email address — cannot send a reset link', 400);
+        }
 
-        jsonResponse(['message' => 'Password updated successfully.']);
+        // Generate a 24-hour reset token
+        $db->prepare('DELETE FROM password_reset_tokens WHERE email = ?')->execute([$target['email']]);
+        $token     = bin2hex(random_bytes(32));
+        $expiresAt = date('Y-m-d H:i:s', time() + 24 * 3600);
+        $appUrl    = rtrim($_ENV['APP_URL'] ?? 'https://fundibora.ke', '/');
+        $resetUrl  = "{$appUrl}/reset-password?token={$token}";
+
+        $db->prepare(
+            'INSERT INTO password_reset_tokens (email, token, expires_at) VALUES (?, ?, ?)'
+        )->execute([$target['email'], $token, $expiresAt]);
+
+        $emailSent = true;
+        try {
+            (new EmailService())->sendAdminPasswordReset($target['email'], $target['username'], $resetUrl);
+        } catch (\Throwable $e) {
+            error_log('Admin password reset email failed: ' . $e->getMessage());
+            $emailSent = false;
+        }
+
+        $response = ['message' => 'Password reset link sent to ' . $target['email'], 'emailSent' => $emailSent];
+        if (!$emailSent) {
+            $response['resetUrl'] = $resetUrl; // let admin share the link manually
+        }
+        jsonResponse($response);
     }
 
     public function getOrgMemberEmails(): void

@@ -31,6 +31,9 @@ desktop.ini
 *.suo
 *.user
 
+# ── Setup / Secrets documentation ────────────────────────────
+SMTP_SETUP.md
+
 # ── SQL files ─────────────────────────────────────────────────
 *.sql
 
