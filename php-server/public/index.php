@@ -1,5 +1,5 @@
 <?php
-// Copyright (c) 2026 WP-FOSS (bryan@wpfoss.com). WikiHub Source-Available License. See LICENSE in project root.
+// Copyright (c) 2026 WP-FOSS (brian@wpfoss.com). WikiHub Source-Available License. See LICENSE in project root.
 
 define('BASE_PATH', is_file(__DIR__ . '/src/helpers.php') ? __DIR__ : dirname(__DIR__));
 require BASE_PATH . '/vendor/autoload.php';

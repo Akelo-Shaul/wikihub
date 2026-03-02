@@ -28,8 +28,8 @@ own `client_secret` — they route token exchanges through this relay.
 2. User Type: **External** → **Create**.
 3. Fill in the required fields:
    - App name: `WikiHub`
-   - User support email: `bryan@wpfoss.com`
-   - Developer contact email: `bryan@wpfoss.com`
+   - User support email: `brian@wpfoss.com`
+   - Developer contact email: `brian@wpfoss.com`
 4. Click **Save and Continue**.
 5. On the **Scopes** page, click **Add or Remove Scopes** and add:
    - `https://www.googleapis.com/auth/drive.file`
@@ -37,7 +37,7 @@ own `client_secret` — they route token exchanges through this relay.
    - `https://www.googleapis.com/auth/userinfo.profile`
    - `openid`
 6. Click **Update** → **Save and Continue**.
-7. On the **Test users** page, add `bryan@wpfoss.com` and any other accounts you will test with.
+7. On the **Test users** page, add `brian@wpfoss.com` and any other accounts you will test with.
    *(While the app is in Testing mode, only these accounts can sign in with Google.)*
 8. Click **Save and Continue** → **Back to Dashboard**.
 

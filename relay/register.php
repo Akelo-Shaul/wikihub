@@ -7,7 +7,7 @@
  * POST /register.php  { "domain": "https://wiki.example.com" }
  */
 
-define('NOTIFY_EMAIL', 'bryan@wpfoss.com');
+define('NOTIFY_EMAIL', 'brian@wpfoss.com');
 // domains.json lives one level above public_html — not accessible via HTTP
 define('DOMAINS_FILE', dirname(__DIR__) . '/domains.json');
 define('ZEPTOMAIL_KEY', 'wSsVR611+Bf4W6h6n2Wscb1qkQkBVl7yQUQriVOk7HT9TPnEp8c8wRHOBFX0GqRMRWc8RjBBrbwvmB8I1DANitktwgkDWiiF9mqRe1U4J3x17qnvhDzKWmhZlRuNLYoPwgRinGZnEsEl+g==');

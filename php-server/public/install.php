@@ -82,7 +82,7 @@ $post = [
     'db_name'          => trim($_POST['db_name']          ?? ''),
     'db_user'          => trim($_POST['db_user']          ?? ''),
     'db_pass'          => trim($_POST['db_pass']          ?? ''),
-    'jwt_secret'       => trim($_POST['jwt_secret']       ?? ''),
+    'jwt_secret'       => randHex(32),  // Auto-generated server-side
     'app_url'          => rtrim(trim($_POST['app_url']    ?? ''), '/'),
     'org_name'         => trim($_POST['org_name']         ?? ''),
     'owner_username'   => trim($_POST['owner_username']   ?? ''),
@@ -94,8 +94,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     // Validate
     if (empty($post['db_name']))          $errors[] = 'Database name is required.';
     if (empty($post['db_user']))          $errors[] = 'Database user is required.';
-    if (empty($post['jwt_secret']))       $errors[] = 'JWT secret is required.';
-    if (strlen($post['jwt_secret']) < 32) $errors[] = 'JWT secret must be at least 32 characters.';
     if (empty($post['app_url']))          $errors[] = 'App URL (frontend) is required.';
     if (empty($post['org_name']))         $errors[] = 'Organisation name is required.';
     if (empty($post['owner_username']))   $errors[] = 'Owner username is required.';
@@ -399,28 +397,6 @@ input:focus { border-color: #6366f1; box-shadow: 0 0 0 3px rgba(99,102,241,.12);
     <div class="card">
       <div class="card-title">Security</div>
       <div class="row">
-        <label>JWT Secret</label>
-        <div class="jwt-wrap">
-          <div class="jwt-input-wrap">
-            <input type="text" name="jwt_secret" id="jwt_secret"
-                   value="<?= h($post['jwt_secret']) ?>"
-                   placeholder="Min 32 characters &mdash; keep this private"
-                   autocomplete="off">
-            <button type="button" class="copy-btn" id="copyBtn"
-                    onclick="copyJwt()" title="Copy to clipboard">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none"
-                   stroke="currentColor" stroke-width="2"
-                   stroke-linecap="round" stroke-linejoin="round">
-                <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
-                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
-              </svg>
-            </button>
-          </div>
-          <button type="button" class="btn-sm" onclick="generateJwt()">Autogenerate</button>
-        </div>
-        <p class="hint">Save this value &mdash; losing it forces all users to re-login (no data loss).</p>
-      </div>
-      <div class="row">
         <label>App URL <span style="font-weight:400;color:#9ca3af">(your frontend / React URL)</span></label>
         <input type="url" name="app_url"
                value="<?= h($post['app_url'] ?: ((!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http') . '://' . ($_SERVER['HTTP_HOST'] ?? '')) ?>"
@@ -460,24 +436,6 @@ input:focus { border-color: #6366f1; box-shadow: 0 0 0 3px rgba(99,102,241,.12);
 <?php endif; ?>
 </div>
 
-<script>
-function generateJwt() {
-  const arr = new Uint8Array(48);
-  crypto.getRandomValues(arr);
-  document.getElementById('jwt_secret').value =
-    Array.from(arr).map(b => b.toString(16).padStart(2,'0')).join('');
-}
 
-function copyJwt() {
-  const val = document.getElementById('jwt_secret').value;
-  if (!val) return;
-  navigator.clipboard.writeText(val).then(() => {
-    const btn = document.getElementById('copyBtn');
-    btn.classList.add('copied');
-    setTimeout(() => btn.classList.remove('copied'), 1500);
-  });
-}
-
-</script>
 </body>
 </html>
