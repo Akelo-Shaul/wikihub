@@ -30,6 +30,13 @@ This document covers every script file in the project — what it is, what it do
 18. [components/ProtectedRoute.js — Auth Guard](#18-componentsprotectedroutejs--auth-guard)
 19. [components/PublicRoute.js — Public Guard](#19-componentspublicroutejs--public-guard)
 20. [data/store.js — Local Data Store](#20-datastorejs--local-data-store)
+32. [context/ToastContext.js — Toast Notifications](#32-contexttoastcontextjs--toast-notifications)
+33. [context/WikiHubContext.js — WikiHub Drive State](#33-contextwikihubcontextjs--wikihub-drive-state)
+34. [context/GoogleContext.js — Google Drive Connection](#34-contextgooglecontextjs--google-drive-connection)
+35. [pages/SettingsPage.js — Account Settings](#35-pagessettingspagejs--account-settings)
+36. [pages/VerifyOrganizationsPage.js — Org Verification](#36-pagesverifyorganizationspagejs--org-verification)
+37. [components/InfoTooltip.js — Info Tooltip](#37-componentsinfotooltipjs--info-tooltip)
+38. [components/FeedbackModal.js — Feedback Modal](#38-componentsfeedbackmodaljs--feedback-modal)
 
 ### PHP Backend (`php-server/`)
 21. [public/index.php — Router / Entry Point](#21-publicindexphp--router--entry-point)
@@ -43,6 +50,11 @@ This document covers every script file in the project — what it is, what it do
 29. [src/Controllers/OrganizationController.php — Organizations](#29-srccontrollersorganizationcontrollerphp--organizations)
 30. [src/Controllers/PasswordResetController.php — Password Reset](#30-srccontrollerspasswordresetcontrollerphp--password-reset)
 31. [src/Services/EmailService.php — Email Sending](#31-srcservicesemailservicephp--email-sending)
+39. [src/Controllers/UserController.php — User Self-Service](#39-srccontrollersusercontrollerphp--user-self-service)
+40. [src/Controllers/WikiHubController.php — WikiHub Drive Operations](#40-srccontrollerswikihubcontrollerphp--wikihub-drive-operations)
+41. [src/Controllers/WebhookController.php — Drive Webhooks](#41-srccontrollerswebhookcontrollerphp--drive-webhooks)
+42. [src/Controllers/FeedbackController.php — Feedback](#42-srccontrollersfeedbackcontrollerphp--feedback)
+43. [src/Services/DriveService.php — Google Drive API](#43-srcservicesdriveservicephp--google-drive-api)
 
 ---
 
@@ -73,10 +85,10 @@ Defines the application's routing structure and wraps the tree with context prov
 
 **Provider order (outside → inside):**
 ```
-AuthProvider → CategoryProvider → BrowserRouter → Routes
+AuthProvider → ToastProvider → CategoryProvider → WikiHubProvider → GoogleProvider → BrowserRouter → Routes
 ```
 
-This order matters: `CategoryProvider` depends on `AuthContext` (it watches `isAuthenticated` to decide when to fetch categories), so `AuthProvider` must be the outer wrapper.
+`AuthProvider` is outermost because all other providers depend on auth state. `ToastProvider` wraps `CategoryProvider` so CRUD failures can show toasts. `WikiHubProvider` and `GoogleProvider` extend Drive-connection functionality. `BrowserRouter` must wrap `Routes`.
 
 **Routes defined:**
 
@@ -87,7 +99,9 @@ This order matters: `CategoryProvider` depends on `AuthContext` (it watches `isA
 | `/forgot-password` | `ForgotPasswordPage` | `PublicRoute` |
 | `/reset-password` | `ResetPasswordPage` | `PublicRoute` |
 | `/dashboard` | `Dashboard` | `ProtectedRoute` — redirects to `/` if not logged in |
+| `/settings` | `SettingsPage` | `ProtectedRoute` |
 | `/admin/users` | `UserManagement` | `ProtectedRoute` |
+| `/admin/verify-orgs` | `VerifyOrganizationsPage` | `ProtectedRoute` |
 | `*` (catch-all) | — | Redirects to `/` |
 
 ---
@@ -109,21 +123,43 @@ Centralises all HTTP calls to the PHP backend. All components import from this f
 #### `authApi`
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
-| `signup()` | `POST /api/auth/signup` | Register new user (accepts optional `googleIdToken`) |
+| `signup()` | `POST /api/auth/signup` | Register new user + new org (accepts optional `googleIdToken`/`googleAccessToken`) |
 | `signin()` | `POST /api/auth/signin` | Login with username/password |
-| `signout()` | `POST /api/auth/signout` | Invalidate session (server-side) |
+| `signout()` | `POST /api/auth/signout` | Blacklist JWT server-side and clear local session |
 | `forgotPassword()` | `POST /api/auth/forgot-password` | Send password reset email |
 | `resetPassword()` | `POST /api/auth/reset-password` | Apply new password with reset token |
-| `googleSignin()` | `POST /api/auth/google/signin` | Verify Google ID token, return DMS JWT |
-| `googleLink()` | `POST /api/auth/google/link` | Link Google account to existing DMS user |
+| `googleSignin()` | `POST /api/auth/google/signin` | Sign in via Google access token; returns DMS JWT or `status:"new"` for unregistered accounts |
+| `googleLink()` | `POST /api/auth/google/link` | Link Google account (via auth-code exchange) to existing DMS user; stores encrypted refresh token |
+| `googleUnlink()` | `DELETE /api/auth/google/link` | Unlink Google account and clear Drive credentials |
+| `connectDrive()` | `POST /api/auth/google/connect-drive` | Exchange auth-code for refresh token; handles email mismatch with `confirm` flag |
+| `disconnectDrive()` | `POST /api/auth/google/disconnect-drive` | Clear Drive credentials only (preserves `google_id`) |
+| `getDriveStatus()` | `GET /api/auth/google/drive-status` | Return `{ connected, email }` for current Drive connection |
+
+#### `userApi`
+| Method | Endpoint | Purpose |
+|--------|----------|---------|
+| `getProfile()` | `GET /api/users/me` | Return current user's full profile |
+| `changePassword()` | `PUT /api/users/me/password` | Update own password (requires current password) |
+| `changeEmail()` | `PUT /api/users/me/email` | Update own email (uniqueness checked) |
+
+#### `wikiHubApi`
+| Method | Endpoint | Purpose |
+|--------|----------|---------|
+| `setup()` | `POST /api/wikihub/setup` | Bulk sync DMS → Drive: creates root folder, category subfolders, link shortcuts/text files, sets permissions |
+| `syncCategory()` | `POST /api/wikihub/sync/category/{id}` | Create Drive subfolder for one category (called after add) |
+| `syncLink()` | `POST /api/wikihub/sync/link/{id}` | Create Drive shortcut or text file for one link (called after add) |
+| `importFromDrive()` | `POST /api/wikihub/import` | Bulk import from Drive folder by folder ID |
+| `readForImport()` | `POST /api/wikihub/read-for-import` | Read Drive folder by URL; return DMS-compatible JSON for the import pipeline |
+| `getDiscrepancies()` | `GET /api/wikihub/discrepancies` | Compare DMS vs Drive folder contents |
+| `pingAppsScript()` | `POST /api/wikihub/apps-script/ping` | Verify AppScript Web App URL is reachable; saves URL + secret if successful |
 
 #### `categoryApi`
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
 | `getDashboard()` | `GET /api/categories/dashboard` | Fetch user's ordered dashboard categories with links |
-| `createCategory()` | `POST /api/categories` | Create a new category |
+| `createCategory()` | `POST /api/categories` | Create a new category (accepts optional `description`) |
 | `reorderDashboard()` | `PUT /api/categories/dashboard` | Save drag-and-drop order |
-| `renameCategory()` | `PUT /api/categories/{id}` | Rename a category |
+| `renameCategory()` | `PUT /api/categories/{id}` | Rename a category (accepts optional `description`) |
 | `removeFromDashboard()` | `DELETE /api/categories/{id}/remove` | Remove from user's dashboard (does not delete) |
 | `deleteCategory()` | `DELETE /api/categories/{id}` | Permanently delete category and all its links |
 | `getAvailable()` | `GET /api/categories/available` | Fetch org categories not yet on user's dashboard |
@@ -131,32 +167,49 @@ Centralises all HTTP calls to the PHP backend. All components import from this f
 | `exportCategories()` | `GET /api/categories/export?ids=...` | Export categories to JSON (all or by ID list) |
 | `importCategories()` | `POST /api/categories/import` | Perform the actual import after conflict resolution |
 | `checkImportConflicts()` | `POST /api/categories/import/check` | Pre-flight check for name conflicts before import |
+| `undoImport()` | `POST /api/categories/import/undo` | Undo the last import batch |
 | `bulkCategoryAction()` | `POST /api/categories/bulk` | Batch operations: archive, restore, delete |
 
 #### `linkApi`
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
-| `createLink()` | `POST /api/links/category/{id}` | Add a link to a category |
-| `updateLink()` | `PUT /api/links/{id}` | Edit a link's title and URL |
+| `createLink()` | `POST /api/links/category/{id}` | Add a link to a category (accepts optional `description`) |
+| `updateLink()` | `PUT /api/links/{id}` | Edit a link's title, URL, and optional description |
 | `deleteLink()` | `DELETE /api/links/{id}` | Remove a link |
 | `reorderLinks()` | `PUT /api/links/category/{id}/order` | Save drag-and-drop link order |
+| `archiveLink()` | `POST /api/links/{id}/archive` | Archive a link |
+| `restoreLink()` | `POST /api/links/{id}/restore` | Restore an archived link |
+| `getArchivedLinks()` | `GET /api/links/archived` | Get all archived links for the org |
 
 #### `organizationApi`
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
-| `listPublic()` | `GET /api/organizations/public` | Get all orgs for signup dropdown |
+| `create()` | `POST /api/organizations` | Create a new org (pending verification) |
 | `updateName()` | `PATCH /api/organizations/{id}/name` | Rename the organisation (admin only) |
 
 #### `adminApi`
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
-| `getOrgMemberEmails()` | `GET /api/users/org-emails` | Get emails of all verified org members (for Google Drive permissions) |
+| `getOrgMemberEmails()` | `GET /api/users/org-emails` | Get emails of all verified org members |
+| `getOrgMembers()` | `GET /api/users/org-members` | Get members with `isAdmin` flag (for Drive permissions) |
+| `getOrgDriveFolder()` | `GET /api/organizations/{id}/drive-folder` | Get org Drive folder IDs and AppScript URL |
+| `saveOrgDriveFolder()` | `PUT /api/organizations/{id}/drive-folder` | Update org Drive folder info (admin only) |
 | `getUsers()` | `GET /api/admin/users` | List all users (admin only) |
-| `addUser()` | `POST /api/admin/users` | Create a user directly (admin only) |
+| `addUser()` | `POST /api/admin/users` | Create user; sends 48h invite email (no plaintext password) |
 | `verifyUser()` | `PUT /api/admin/users/{id}/verify` | Approve a pending user |
 | `updateRole()` | `PUT /api/admin/users/{id}/role` | Change user role (admin/user) |
 | `deleteUser()` | `DELETE /api/admin/users/{id}` | Remove a user |
-| `resetUserPassword()` | `POST /api/admin/users/{id}/reset-password` | Admin resets a user's password |
+| `resetUserPassword()` | `POST /api/admin/users/{id}/reset-password` | Send 24h password reset email (no plaintext password) |
+| `getOrganizationsWithUsers()` | `GET /api/admin/organizations-with-users` | Super admin: all orgs with user lists |
+| `getPendingOrganizations()` | `GET /api/admin/pending-organizations` | Super admin: unverified orgs |
+| `verifyOrganization()` | `POST /api/admin/verify-organization/{id}` | Super admin: approve an org |
+| `promoteToSuperAdmin()` | `POST /api/admin/promote-superadmin/{id}` | Super admin: promote a user |
+
+#### `feedbackApi`
+| Method | Endpoint | Purpose |
+|--------|----------|---------|
+| `submit()` | `POST /api/feedback` | Submit user feedback (category + message) |
+| `list()` | `GET /api/feedback` | List feedback (admin only) |
 
 ---
 
@@ -178,11 +231,18 @@ Provides authentication state and actions to the entire app via React Context.
 **Session persistence:**
 On mount, reads `dms_token` and `dms_user` from `localStorage`. If both exist and `dms_user` is valid JSON, restores the session without making a network call. This allows page refreshes without requiring re-login.
 
+**User object shape:**
+```js
+{ id, username, email, roles, organizationId, organizationName, orgVerified, driveConnectedEmail }
+```
+
 **Actions exposed:**
 - `login(username, password)` — calls `authApi.signin()`, stores token + user in localStorage, sets `user` state
-- `loginWithGoogle(idToken)` — calls `authApi.googleSignin()`, handles both `status: "ok"` (store session) and `status: "new"` (returns the new-user payload for the caller to redirect to signup)
-- `logout()` — calls `authApi.signout()`, clears localStorage, nulls `user` state
-- `updateOrganizationName(name)` — updates the cached `organizationName` in both state and localStorage (used after admin renames the org)
+- `loginWithGoogle(accessToken)` — calls `authApi.googleSignin()`, handles `status: "ok"` (store session) and `status: "new"` (return payload for signup redirect)
+- `logout()` — calls `authApi.signout()` (server-side JWT blacklist), clears localStorage, nulls `user` state
+- `updateOrganizationName(name)` — updates cached `organizationName` in state and localStorage
+- `updateDriveEmail(email)` — updates cached `driveConnectedEmail` in state and localStorage (called after Drive connect/disconnect)
+- `updateEmail(email)` — updates cached `email` in state and localStorage (called after `userApi.changeEmail()`)
 
 ---
 
@@ -300,11 +360,11 @@ Accessible only to admins (`/admin/users`). Manages all users in the system.
 
 **Features:**
 - Lists all users from `adminApi.getUsers()`
-- **Verify** pending users (newly registered users require admin approval before they can log in)
+- **Verify** pending users (newly registered users require admin approval before login)
 - **Change role** — toggle between `ROLE_USER` and `ROLE_ADMIN`
-- **Reset password** — admin sets a new temporary password for a user
+- **Reset password** — sends 24h email to the user with a reset link; no plaintext password shown to admin
 - **Delete user**
-- **Add user** — admin creates a user directly without going through signup flow
+- **Add user** — admin creates a user directly; sends 48h invite email with a setup link; if email fails, a copy-button fallback shows the setup URL in a modal
 
 ---
 
@@ -457,7 +517,159 @@ A lightweight in-memory store used for any client-side data that doesn't need a 
 
 ---
 
+### 32. `context/ToastContext.js` — Toast Notifications
+
+**Path:** `document-management/src/context/ToastContext.js`
+
+Provides a global toast notification system rendered in the bottom-right corner of the screen. All components can trigger toasts without managing local state.
+
+**State managed:**
+- `toasts` — array of `{ id, message, type }` objects currently visible
+- `timers` (ref) — map of `id → timeout handle` for scheduled auto-dismiss
+
+**Behaviour:**
+- At most 5 toasts are visible simultaneously; the oldest is dropped when a 6th arrives
+- Default duration: 5 000 ms
+- Types: `"error"` (red + alert icon), `"success"` (green + check icon), `"info"` (dark gray + info icon)
+
+**`addToast(message, type = "error", duration = 5000)`:**
+Assigns an incrementing module-level ID, appends the toast object, and schedules `setTimeout` to auto-dismiss.
+
+**`dismiss(id)`:**
+Clears the timer and removes the toast immediately. Called by the `×` button on each `ToastItem`.
+
+**`ToastItem` component (internal):**
+Renders one toast card: type icon, message text, and a dismiss button. Uses `role="alert"` for accessibility.
+
+**`useToast()` hook:**
+Returns `{ addToast }`. Throws if called outside `ToastProvider`.
+
+---
+
+### 33. `context/WikiHubContext.js` — WikiHub Drive State
+
+**Path:** `document-management/src/context/WikiHubContext.js`
+
+Provides convenience methods for Drive-linked operations. Used by `SettingsPage` (to link a Google account) and `Dashboard` (to trigger bulk sync). Distinct from `GoogleContext` — this context wraps specific WikiHub operations; `GoogleContext` manages the Drive connection state and email mismatch flow.
+
+**State managed:**
+- `syncing` — `true` while `wikiHubApi.setup()` is in flight
+- `error` — last error message from any operation
+
+**Actions exposed:**
+- `linkGoogle(authCode)` — exchanges an auth code via `authApi.googleLink(null, authCode)` to store a refresh token; returns the connected email string on success, or `false` on failure
+- `setupDrive()` — calls `wikiHubApi.setup()` (admin only); manages `syncing` state; returns `true`/`false`
+- `syncCategory(categoryId)` — calls `wikiHubApi.syncCategory()` silently; errors are logged to the console but not propagated to the caller; returns `true`/`false`
+
+**`useWikiHub()` hook:**
+Throws if called outside `WikiHubProvider`.
+
+---
+
+### 34. `context/GoogleContext.js` — Google Drive Connection
+
+**Path:** `document-management/src/context/GoogleContext.js`
+
+Manages the global Google Drive connection state shared across `Dashboard.js` (sync-pending banner and email mismatch dialog) and `ExportImportModal` (WikiHub Drive panel).
+
+**State managed:**
+- `driveConnected` — whether the current user has a connected Drive account
+- `driveEmail` — the connected Google email (may differ from the DMS account email)
+- `driveLoading` — `true` while a connect or disconnect call is in flight
+- `driveError` — last Drive connection error message
+- `pendingMismatch` — `{ connectedEmail, dmsEmail, code }` when the chosen Google account differs from the DMS email; `null` otherwise
+- `orgFolderId` / `orgFolderUrl` — the org's WikiHub Drive folder (fetched via `adminApi.getOrgDriveFolder()` whenever the logged-in user changes)
+- `driveSyncPending` — `true` when a background `syncCategory`/`syncLink` call failed; used to display the amber "out of sync" banner in Dashboard
+
+**Actions exposed:**
+- `triggerDriveConnect` — result of `useGoogleLogin` (auth-code flow, `prompt:"consent"`); on success sends the code to `authApi.connectDrive()`; sets `pendingMismatch` if the Google email differs from the DMS email
+- `confirmMismatch()` — resends the connect call with `confirm: true` to bypass the mismatch check
+- `disconnectDrive()` — calls `authApi.disconnectDrive()`, clears local state
+- `updateOrgFolder(id, url)` — called externally (e.g. from `ExportImportModal` after WikiHub setup) to update the folder state without a network round-trip
+
+**Initialisation:**
+On `user` change, reads `user.driveConnectedEmail` directly from the auth token (no extra network call needed), and fetches the org folder via `adminApi.getOrgDriveFolder()`.
+
+**`useGoogle()` hook:**
+Throws if called outside `GoogleProvider`.
+
+---
+
+### 35. `pages/SettingsPage.js` — Account Settings
+
+**Path:** `document-management/src/pages/SettingsPage.js`
+
+Protected route at `/settings`. A self-contained settings screen with a header bar containing a back arrow that navigates to `/dashboard`.
+
+**Four card sections:**
+
+| Section | Content |
+|---------|---------|
+| **Account Info** | Read-only display: username, email, organisation name, role(s). All values sourced directly from `AuthContext.user`. |
+| **Change Password** | Current, new, and confirm-new inputs. Eye-toggle buttons for current and new password fields. Client-side mismatch detection: confirm field turns red and shows inline message if it doesn't match the new password. Submit disabled while mismatched. Calls `userApi.changePassword(currentPw, newPw)`. |
+| **Change Email** | Single email input; current email shown as context above the form. On success calls `userApi.changeEmail(newEmail)` then `AuthContext.updateEmail()` to update the cached session immediately. |
+| **Google Account** | If `user.driveConnectedEmail` is set: shows a user avatar initial, connected email, and **Change** / **Disconnect** buttons. "Change" re-triggers `useGoogleLogin` to connect a different account. "Disconnect" calls `authApi.googleUnlink()` then `AuthContext.updateDriveEmail(null)`. If not connected: shows a "Connect Google Drive" button that triggers the same `useGoogleLogin` flow. |
+
+All form submissions display outcomes as toasts via `useToast()`.
+
+---
+
+### 36. `pages/VerifyOrganizationsPage.js` — Org Verification
+
+**Path:** `document-management/src/pages/VerifyOrganizationsPage.js`
+
+Protected route at `/admin/verify-orgs`. Super admin only — uses `isSuperAdmin` from `AuthContext`; redirects immediately to `/dashboard` if false.
+
+**Behaviour:**
+- Loads pending organisations via `adminApi.getPendingOrganizations()` on mount
+- Displays each org as a card: optional logo (falls back to a shield icon), org name, and description excerpt
+- **Verify** button — shows a browser `window.confirm()` dialog, then calls `adminApi.verifyOrganization(id)`; on success removes the card from the list without a full reload; a loading spinner is shown on the button while processing
+- Empty state card displayed when no pending organisations remain
+- Full-screen loading spinner during the initial fetch; error message shown if fetch fails
+
+---
+
+### 37. `components/InfoTooltip.js` — Info Tooltip
+
+**Path:** `document-management/src/components/InfoTooltip.js`
+
+A hover tooltip for displaying optional descriptions alongside category and link titles. Returns `null` if no description is provided — renders nothing and takes no space.
+
+**Props:** `content` or `text` (aliases; the component reads `content || text`)
+
+**Behaviour:**
+- Renders an `FiInfo` icon (light gray, darkens on hover via `transition-colors`)
+- On `mouseEnter`: measures the icon wrapper's distance from the top of the viewport; if the element is near the top (< 80 px), the tooltip appears *below*; otherwise *above*
+- Tooltip card: 56-unit wide, dark gray (`bg-gray-800`), white text, with a rotated-square caret pointing toward the icon
+- `pointer-events-none` prevents the tooltip itself from triggering mouse events
+
+**Usage locations:** Beside category titles in `CategoryCard.js` and link titles in `LinkItem.js`.
+
+---
+
+### 38. `components/FeedbackModal.js` — Feedback Modal
+
+**Path:** `document-management/src/components/FeedbackModal.js`
+
+Wraps the base `Modal` component. Provides an in-app form for users to submit feedback.
+
+**`CategorySelect` sub-component (internal):**
+A custom dropdown that avoids native `<select>` styling limitations. Listens for outside clicks via `document.addEventListener("mousedown", ...)` on mount and removes the listener on unmount. Highlights the selected option with a blue background.
+
+**Three feedback categories:** Bug Report (`bug_report`), Feature Request (`feature_request`), General Feedback (`general`)
+
+**Form behaviour:**
+- Textarea with `maxLength={2000}` and a live character counter displayed below right
+- Submit calls `feedbackApi.submit(category, message.trim())`
+- **Success state**: replaces the form with a checkmark, "Thank you!" heading, and a Close button
+- **Error state**: displays the error message inline above the action buttons
+- Closing the modal via Cancel button or the success Close button resets all form state (category, message, success, error)
+
+---
+
 ## PHP Backend
+
+---
 
 ---
 
@@ -486,21 +698,35 @@ Strips the `/api` prefix so route patterns start with `/auth`, `/admin`, `/categ
 | `POST` | `/auth/signin` | `AuthController::signin()` |
 | `POST` | `/auth/google/signin` | `AuthController::googleSignin()` |
 | `POST` | `/auth/google/link` | `AuthController::googleLink()` |
+| `DELETE` | `/auth/google/link` | `AuthController::googleUnlink()` |
+| `POST` | `/auth/google/connect-drive` | `AuthController::connectDrive()` |
+| `POST` | `/auth/google/disconnect-drive` | `AuthController::disconnectDrive()` |
+| `GET` | `/auth/google/drive-status` | `AuthController::getDriveStatus()` |
 | `POST` | `/auth/signup` | `AuthController::signup()` |
 | `POST` | `/auth/signout` | `AuthController::signout()` |
 | `POST` | `/auth/forgot-password` | `PasswordResetController::forgotPassword()` |
 | `POST` | `/auth/reset-password` | `PasswordResetController::resetPassword()` |
+| `GET` | `/users/me` | `UserController::profile()` |
+| `PUT` | `/users/me/password` | `UserController::changePassword()` |
+| `PUT` | `/users/me/email` | `UserController::changeEmail()` |
 | `GET` | `/users/org-emails` | `AdminController::getOrgMemberEmails()` |
+| `GET` | `/users/org-members` | `AdminController::getOrgMembers()` |
 | `GET` | `/admin/users` | `AdminController::getUsers()` |
 | `POST` | `/admin/users` | `AdminController::createUser()` |
 | `PUT` | `/admin/users/{id}/verify` | `AdminController::verifyUser()` |
 | `PUT` | `/admin/users/{id}/role` | `AdminController::updateRole()` |
 | `DELETE` | `/admin/users/{id}` | `AdminController::deleteUser()` |
 | `POST` | `/admin/users/{id}/reset-password` | `AdminController::resetUserPassword()` |
+| `GET` | `/admin/organizations-with-users` | `AdminController::getOrganizationsWithUsers()` |
+| `GET` | `/admin/pending-organizations` | `AdminController::getPendingOrganizations()` |
+| `POST` | `/admin/verify-organization/{id}` | `AdminController::verifyOrganization()` |
+| `POST` | `/admin/promote-superadmin/{id}` | `AdminController::promoteToSuperAdmin()` |
 | `GET` | `/organizations/public` | `OrganizationController::listPublic()` |
 | `GET` | `/organizations` | `OrganizationController::index()` |
 | `POST` | `/organizations` | `OrganizationController::create()` |
 | `PATCH` | `/organizations/{id}/name` | `OrganizationController::updateName()` |
+| `GET` | `/organizations/{id}/drive-folder` | `AdminController::getOrgDriveFolder()` |
+| `PUT` | `/organizations/{id}/drive-folder` | `AdminController::saveOrgDriveFolder()` |
 | `GET` | `/organizations/{id}` | `OrganizationController::show()` |
 | `PUT` | `/organizations/{id}` | `OrganizationController::update()` |
 | `DELETE` | `/organizations/{id}` | `OrganizationController::delete()` |
@@ -511,6 +737,7 @@ Strips the `/api` prefix so route patterns start with `/auth`, `/admin`, `/categ
 | `GET` | `/categories/export` | `CategoryController::exportCategories()` |
 | `POST` | `/categories/import/check` | `CategoryController::checkImportConflicts()` |
 | `POST` | `/categories/import` | `CategoryController::importCategories()` |
+| `POST` | `/categories/import/undo` | `CategoryController::undoImport()` |
 | `POST` | `/categories/bulk` | `CategoryController::bulkAction()` |
 | `POST` | `/categories/{id}/add` | `CategoryController::addToUser()` |
 | `DELETE` | `/categories/{id}/remove` | `CategoryController::removeFromUser()` |
@@ -518,8 +745,21 @@ Strips the `/api` prefix so route patterns start with `/auth`, `/admin`, `/categ
 | `DELETE` | `/categories/{id}` | `CategoryController::delete()` |
 | `PUT` | `/links/category/{id}/order` | `LinkController::updateOrder()` |
 | `POST` | `/links/category/{id}` | `LinkController::create()` |
+| `GET` | `/links/archived` | `LinkController::getArchived()` |
+| `POST` | `/links/{id}/archive` | `LinkController::archive()` |
+| `POST` | `/links/{id}/restore` | `LinkController::restore()` |
 | `PUT` | `/links/{id}` | `LinkController::update()` |
 | `DELETE` | `/links/{id}` | `LinkController::delete()` |
+| `POST` | `/wikihub/setup` | `WikiHubController::setup()` |
+| `POST` | `/wikihub/sync/category/{id}` | `WikiHubController::syncCategory()` |
+| `POST` | `/wikihub/sync/link/{id}` | `WikiHubController::syncLink()` |
+| `GET` | `/wikihub/discrepancies` | `WikiHubController::checkDiscrepancies()` |
+| `POST` | `/wikihub/import` | `WikiHubController::importFromDrive()` |
+| `POST` | `/wikihub/apps-script/ping` | `WikiHubController::appsScriptPing()` |
+| `POST` | `/wikihub/read-for-import` | `WikiHubController::readForImport()` |
+| `POST` | `/webhooks/drive` | `WebhookController::handleDriveChange()` |
+| `POST` | `/feedback` | `FeedbackController::submit()` |
+| `GET` | `/feedback` | `FeedbackController::list()` |
 
 ---
 
@@ -584,19 +824,34 @@ Handles all authentication flows.
 - Returns DMS JWT + user object
 
 **`signup()`**
-- Validates username (3–20 chars, alphanumeric + underscore, unique), email (valid format, unique), password (min 8 chars)
-- If `googleIdToken` is present: verifies it with `tokeninfo` and extracts `google_id`
-- Hashes password with `password_hash(PASSWORD_DEFAULT)`
-- Inserts user with `verified = 0` (pending admin approval)
-- Inserts `ROLE_USER` into `user_roles`
-- Assigns to organisation if `organizationId` provided
+- Validates username (3–20 chars, unique), email (valid format, unique), password (6–40 chars)
+- If `googleIdToken`/`googleAccessToken` present: verifies via Google tokeninfo, extracts `google_id`; sets `verified = 1` (founding admin)
+- Always creates a new organisation (no org selection dropdown); org starts unverified
+- Inserts `ROLE_USER` + `ROLE_ADMIN` for the founding org user
+- Hashes password with `PASSWORD_BCRYPT`
 
 **`signout()`**
-- Currently stateless (JWT-based) — returns success. Actual token invalidation is handled client-side by deleting the token from localStorage. A server-side blacklist can be added if needed.
+- Decodes the bearer token, hashes it, inserts into `jwt_blacklist` with the token's `exp` timestamp
+- Future requests using this token are rejected (even if not yet expired)
+- Purges expired blacklist rows on each signout
 
-**`googleSignin()`** — see GOOGLE-OAUTH-INTEGRATION.md §4.1
+**`googleSignin()`**
+- Accepts `accessToken` (from `useGoogleLogin` implicit flow) or `idToken`
+- Looks up user by `google_id`, falls back to email match (auto-links on first Google login)
+- Returns `status:"new"` with suggested username when no matching DMS user found
 
-**`googleLink()`** — see GOOGLE-OAUTH-INTEGRATION.md §4.1
+**`googleLink()`**
+- Accepts either `idToken` or `code` (auth-code flow)
+- If code: calls `DriveService::exchangeCode()` to get tokens, stores encrypted `refresh_token`
+- Stores `google_id` and `drive_connected_email` on the user row
+
+**`googleUnlink()`** — clears `google_id`, `google_refresh_token`, `drive_connected_email`
+
+**`connectDrive()`** — auth-code exchange with email mismatch handling; returns `status:"email_mismatch"` on first call if emails differ; `confirm=true` in body bypasses check
+
+**`disconnectDrive()`** — clears `google_refresh_token` and `drive_connected_email` only (preserves `google_id`)
+
+**`getDriveStatus()`** — returns `{ connected: bool, email: string|null }` from current user row
 
 **`generateToken(username)`** (private)
 - Creates a JWT with `{ sub: username, iat, exp: iat + 86400 }` (24-hour expiry)
@@ -612,17 +867,25 @@ All methods except `getOrgMemberEmails()` require `ROLE_ADMIN`.
 
 **`getUsers()`** — returns all users with their org and roles
 
-**`createUser()`** — admin creates a user directly; bypasses the signup verification requirement (sets `verified = 1`)
+**`createUser()`** — admin creates a user with a random placeholder password; sends a 48-hour invite email with a setup URL. No plaintext password is ever returned or stored. If email fails, response includes `setupUrl` for manual sharing.
 
-**`verifyUser(id)`** — sets `verified = 1` for a pending user; logs the approving admin
+**`verifyUser(id)`** — sets `verified = 1`; if called by super admin, also verifies the user's org
 
 **`updateRole(id)`** — adds or removes `ROLE_ADMIN` from `user_roles`
 
-**`deleteUser(id)`** — removes user and all associated rows (cascade)
+**`deleteUser(id)`** — removes user and all associated rows
 
-**`resetUserPassword(id)`** — admin sets a new hashed password for any user
+**`resetUserPassword(id)`** — sends a 24-hour password reset email. No plaintext password is ever transmitted. If email fails, response includes `resetUrl` for manual sharing.
 
-**`getOrgMemberEmails()`** — any authenticated user; returns emails of verified org members for Google Drive permission grants. See GOOGLE-OAUTH-INTEGRATION.md §4.2
+**`getOrgMemberEmails()`** — any authenticated user; returns emails of verified org members
+
+**`getOrgMembers()`** — any authenticated user; returns `[{ email, isAdmin }]` for Drive permission grants
+
+**`getOrgDriveFolder(orgId)`** — any authenticated member of the org; returns `{ folderId, folderUrl, appsScriptUrl }`
+
+**`saveOrgDriveFolder(orgId)`** — admin only; updates `drive_folder_id` and `drive_folder_url` for the org
+
+**`getOrganizationsWithUsers()`** / **`getPendingOrganizations()`** / **`verifyOrganization()`** / **`promoteToSuperAdmin()`** — super admin only operations
 
 ---
 
@@ -743,26 +1006,184 @@ Handles transactional email delivery using PHPMailer or a configured SMTP provid
 
 ---
 
+### 39. `src/Controllers/UserController.php` — User Self-Service
+
+**Path:** `php-server/src/Controllers/UserController.php`
+
+Self-service account management for any authenticated user. No admin role required.
+
+**`profile()`** — `GET /api/users/me`
+Returns the full user profile: `id`, `username`, `email`, `roles`, `organizationId`, `organizationName`, `orgVerified`, `createdAt`, `driveConnectedEmail`. Fetches organisation details from the `organizations` table if `organization_id` is set; fields are `null` when the user has no org.
+
+**`changePassword()`** — `PUT /api/users/me/password`
+- Requires `currentPassword` and `newPassword` in the request body
+- Verifies the current password with `password_verify()` — returns 401 if incorrect
+- Validates the new password is 6–40 characters — returns 400 if out of range
+- Stores the new password as `password_hash($newPassword, PASSWORD_BCRYPT)`
+
+**`changeEmail()`** — `PUT /api/users/me/email`
+- Lowercases and trims the input email
+- Validates format via `filter_var(FILTER_VALIDATE_EMAIL)` — returns 400 on invalid format
+- Checks uniqueness across all users excluding self — returns 409 on conflict
+- Updates `users.email`; returns `{ message, email }` with the new email so the frontend can update its cached session
+
+---
+
+### 40. `src/Controllers/WikiHubController.php` — WikiHub Drive Operations
+
+**Path:** `php-server/src/Controllers/WikiHubController.php`
+
+All methods require `AuthMiddleware::requireAdmin()`. Orchestrates the bidirectional sync between DMS data and Google Drive using `DriveService`.
+
+**`setup()`** — `POST /api/wikihub/setup`
+Bulk DMS → Drive sync. Additive only — never deletes or renames Drive content:
+1. Creates a `WikiHub - {OrgName}` root folder if `organizations.drive_folder_id` is not yet set; stores the new folder ID and URL in the DB
+2. Grants Drive permissions to all org users: admins and super admins receive `writer`; regular users receive `reader`
+3. For each org category: creates a subfolder under the root if `categories.drive_folder_id` is not yet set
+4. For each link: extracts a Drive file ID from the URL (regex on 25+ char alphanumeric IDs); creates a shortcut if a Drive ID is found, or a `.txt` file if not. Skips links already tracked in `links.drive_item_id`
+
+**`importFromDrive()`** — `POST /api/wikihub/import`
+Reverse sync (Drive → DMS). Accepts `folderId` in the request body:
+1. Updates `organizations.drive_folder_id` to the provided folder
+2. Each subfolder becomes a DMS category (matched first by `drive_folder_id`, then by title, or created new)
+3. Each item inside a subfolder becomes a link with a `drive.google.com/open?id=...` URL; shortcuts resolve to their target ID
+4. All imported category IDs are appended to the admin's `dashboard_category_ids`
+
+**`syncCategory(id)`** — `POST /api/wikihub/sync/category/{id}`
+Creates a Drive subfolder for a single category if not yet tracked. Requires the org root folder to exist first (returns 400 otherwise).
+
+**`syncLink(id)`** — `POST /api/wikihub/sync/link/{id}`
+Creates a Drive shortcut or text file for a single link if not yet tracked. Requires the link's parent category to have a Drive folder already.
+
+**`checkDiscrepancies()`** — `GET /api/wikihub/discrepancies`
+Currently a stub — returns a success message. Detailed Drive ↔ DMS comparison not yet implemented.
+
+**`appsScriptPing()`** — `POST /api/wikihub/apps-script/ping`
+Validates the URL format, then uses curl to POST `{ action: "ping", secret }` to the given AppScript Web App URL. On a valid pong response (`ok: true, result.pong: true`), saves the URL and secret to `organizations.apps_script_url` and `organizations.apps_script_secret`.
+
+**`readForImport()`** — `POST /api/wikihub/read-for-import`
+Extracts a Drive folder ID from a URL (supports `/folders/{id}`, `?id={id}`, or a raw 25+ character ID string), then reads the two-level structure (subfolder → items) and returns it as `{ categories: { "Name": { links: [{title, url}] } } }` for the frontend import pipeline.
+
+**Private helpers:**
+- `extractFileId(url)` — extracts a Drive file ID using a 25+ character alphanumeric regex; returns the original string if no ID is found (signals "use as external URL")
+- `mimeTypeToUrl(id, mimeType)` — converts a Drive MIME type string to its appropriate Google URL (Docs, Sheets, Slides, folder, or generic file)
+
+---
+
+### 41. `src/Controllers/WebhookController.php` — Drive Webhooks
+
+**Path:** `php-server/src/Controllers/WebhookController.php`
+
+Receives Drive change notifications from the Google Apps Script polling trigger (Phase 2 integration). No JWT authentication — security relies entirely on a shared secret in the request body.
+
+**`handleDriveChange()`** — `POST /api/webhooks/drive`
+1. Reads `secret`, `event`, `eventType`, `file`, and `wikihubFolderId` from the body
+2. Looks up the organisation by `wikihubFolderId` (matched against `organizations.drive_folder_id`) — returns 404 if not found
+3. Validates the shared secret against the `APPS_SCRIPT_SECRET` env var — returns 401 on mismatch
+4. For `event: "item_created"`:
+   - `eventType: "new_category_candidate"` → `importCategory()`: inserts a new category row if no category with the same `drive_folder_id` exists yet
+   - `eventType: "new_link_candidate"` → `importLink()`: looks up the parent category by `file.parentId` (matched against `categories.drive_folder_id`); inserts a link if not already tracked in `links.drive_item_id`; shortcut links use `drive.google.com/open?id=` pointing to the shortcut target
+
+---
+
+### 42. `src/Controllers/FeedbackController.php` — Feedback
+
+**Path:** `php-server/src/Controllers/FeedbackController.php`
+
+**`submit()`** — `POST /api/feedback` (any authenticated user)
+- Validates `category` is one of `bug_report`, `feature_request`, `general` (whitelist check)
+- Validates `message` is non-empty and ≤ 2 000 characters
+- Inserts into the `feedback` table with `user_id`, `category`, `message`
+- Returns HTTP 201 on success
+
+**`list()`** — `GET /api/feedback` (admin only via `requireAdmin()`)
+- Joins `feedback` with `users` to include `username` and `email` per entry
+- Returns the last 200 entries ordered by `created_at DESC`
+
+---
+
+### 43. `src/Services/DriveService.php` — Google Drive API
+
+**Path:** `php-server/src/Services/DriveService.php`
+
+A service class that makes all Google Drive REST API calls on behalf of a DMS user. Controllers that need Drive access instantiate this class with the user's ID — it automatically decrypts the stored refresh token and exchanges it for a fresh access token on construction.
+
+**Constructor (`__construct(?int $userId)`):**
+Reads `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` from env. If `$userId` is provided, immediately calls `refreshAccessToken()` to obtain a working access token for subsequent API calls.
+
+**`refreshAccessToken(userId)`:**
+- Fetches `google_refresh_token` from the `users` table
+- Decrypts it with `decrypt()`
+- POSTs to `https://oauth2.googleapis.com/token` with `grant_type: refresh_token`
+- Returns the fresh `access_token` string, or `null` if the token is missing or the exchange fails
+
+**`exchangeCode(code)`:**
+- POSTs to the Google token endpoint with `grant_type: authorization_code` and `redirect_uri: postmessage`
+- Returns the raw token response array (contains `access_token`, `refresh_token`, `id_token`, etc.)
+- Called by `AuthController::connectDrive()` and `AuthController::googleLink()` to persist the refresh token
+
+**`createFolder(name, parentId?)`:** Creates a Drive folder at the root or inside a parent. Returns the Drive API file object including `id`.
+
+**`createShortcut(name, targetId, parentId)`:** Creates `application/vnd.google-apps.shortcut` pointing to `targetId` inside `parentId`. Used for links whose URLs resolve to a Drive file ID.
+
+**`createTextFile(name, content, parentId)`:** Uploads a `.txt` file via multipart upload (`uploadType=multipart`). File name is `{name}.txt`. Used for non-Drive-URL links (stores the URL as the file content).
+
+**`listContents(folderId)`:** Queries Drive for non-trashed items directly inside a folder. Returns `{ files: [{ id, name, mimeType, shortcutDetails }] }`.
+
+**`setPermission(fileId, email, role)`:** Creates a user-type permission on a file or folder. Role is `"writer"` (admins/super admins) or `"reader"` (regular users). `sendNotificationEmail` is not sent.
+
+**`encrypt(data)` / `decrypt(data)`:**
+- AES-256-CBC; key is `ENCRYPTION_KEY` from env (falls back to a hardcoded default — always set this in production)
+- `encrypt()` generates a fresh random IV via `openssl_random_pseudo_bytes()`, prepends it to the ciphertext, and base64-encodes the combined string
+- `decrypt()` base64-decodes, extracts the IV prefix, then decrypts — handles the variable IV length correctly via `openssl_cipher_iv_length()`
+
+**`apiCall(method, url, data, headers)` (private):**
+- Throws `Exception` if `$this->accessToken` is null (Drive not connected for this user)
+- Uses curl with `CURLOPT_RETURNTRANSFER`; automatically sets `Authorization: Bearer` and `Accept: application/json` headers
+- If `$data` is an array: JSON-encodes it and adds `Content-Type: application/json`
+- Throws on HTTP ≥ 400 with the Drive API error message extracted from the response body
+
+---
+
 ## Data Flow Summary
 
 ```
 Browser
   └─ React App (index.js → App.js)
-       ├─ AuthContext — session, login, logout, Google auth
+       ├─ AuthContext — session, login, logout, Google sign-in
+       ├─ ToastContext — global toast notifications
        ├─ CategoryContext — categories, links, optimistic updates
+       ├─ WikiHubContext — Drive connect/sync convenience methods
+       ├─ GoogleContext — Drive connection state, mismatch dialog, sync-pending banner
        └─ Pages / Components
-            └─ api.js (fetch wrapper)
+            ├─ Dashboard — category grid, Drive sync banner, email mismatch dialog
+            ├─ SettingsPage — password, email, Drive account settings
+            ├─ VerifyOrganizationsPage — pending org approval (super admin)
+            ├─ ExportImportModal — export/import + WikiHub Drive panel
+            ├─ FeedbackModal — in-app feedback form
+            ├─ InfoTooltip — hover description tooltip (categories + links)
+            └─ api.js (fetch wrapper with auth headers + session handling)
                  └─ PHP API (index.php router)
-                      ├─ AuthMiddleware (JWT verification)
+                      ├─ AuthMiddleware (JWT + blacklist verification)
                       ├─ Database.php (PDO singleton)
+                      ├─ EmailService (PHPMailer / SMTP)
                       └─ Controllers
-                           ├─ AuthController
-                           ├─ AdminController
-                           ├─ CategoryController
-                           ├─ LinkController
-                           ├─ OrganizationController
-                           └─ PasswordResetController
-                                └─ EmailService (SMTP)
+                           ├─ AuthController — auth, Google OAuth, Drive connect/disconnect
+                           ├─ UserController — self-service password + email
+                           ├─ AdminController — user/org management, Drive folder
+                           ├─ CategoryController — category CRUD, import/export
+                           ├─ LinkController — link CRUD, archive/restore
+                           ├─ OrganizationController — org management
+                           ├─ PasswordResetController — forgot/reset password
+                           │    └─ EmailService
+                           ├─ WikiHubController — DMS→Drive bulk sync + per-item sync
+                           │    └─ DriveService — Google Drive REST API
+                           │         (folders, shortcuts, text files, permissions)
+                           ├─ WebhookController — Drive→DMS change notifications
+                           └─ FeedbackController — user feedback storage + admin listing
+
+Google Drive API  ◄──── DriveService (all Drive calls are server-side via PHP)
+AppScript Web App ────► WebhookController  POST /api/webhooks/drive
 ```
 
-**Google API calls** (Export/Import) are made **directly from the browser** to Google's servers using the OAuth access token. The PHP backend is not involved in these calls — it only provides the list of org member emails for permission grants.
+**Note on Google API calls:** All Google Drive operations (creating folders, shortcuts, text files, setting permissions) are made **server-side by PHP** via `DriveService`. The browser is only involved in the OAuth popup (to obtain a one-time auth code), which it immediately sends to the PHP backend. The PHP backend exchanges the code for tokens, stores the encrypted refresh token, and uses it for all subsequent Drive calls — the frontend never holds a Drive access token.

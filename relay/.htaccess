@@ -1,0 +1,20 @@
+# WikiHub OAuth Relay — Apache configuration
+# Deployed to: public_html/ of oauth.wpfoss.com
+
+# ── admin.php auth is handled by PHP (reads .htpasswd directly) ──────────────
+# No Apache AuthUserFile config needed — PHP verifies credentials itself.
+# domains.json is stored above public_html — unreachable via HTTP by design.
+
+# ── CORS headers for relay and register (server-to-server calls) ──────────────
+<IfModule mod_headers.c>
+  <Files "relay.php">
+    Header always set Access-Control-Allow-Origin "*"
+    Header always set Access-Control-Allow-Methods "POST, OPTIONS"
+    Header always set Access-Control-Allow-Headers "Content-Type"
+  </Files>
+  <Files "register.php">
+    Header always set Access-Control-Allow-Origin "*"
+    Header always set Access-Control-Allow-Methods "POST, OPTIONS"
+    Header always set Access-Control-Allow-Headers "Content-Type"
+  </Files>
+</IfModule>

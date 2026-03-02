@@ -1,9 +1,12 @@
 <?php
+// Copyright (c) 2026 WP-FOSS (bryan@wpfoss.com). WikiHub Source-Available License. See LICENSE in project root.
 
 namespace App\Controllers;
 
 use App\Database;
 use App\Middleware\AuthMiddleware;
+use App\Services\EmailService;
+use App\Helpers\ActivityLogHelper;
 
 class OrganizationController
 {
@@ -11,11 +14,54 @@ class OrganizationController
     {
         AuthMiddleware::authenticate();
         $db   = Database::getConnection();
-        $stmt = $db->query('SELECT id, name FROM organizations WHERE is_verified = 1 ORDER BY name');
+        $stmt = $db->query("SELECT id, name FROM organizations WHERE status = 'verified' ORDER BY name");
         jsonResponse(array_map(
             fn($o) => ['id' => (int) $o['id'], 'name' => $o['name']],
             $stmt->fetchAll()
         ));
+    }
+
+    public function reject(int $id): void
+    {
+        $admin = AuthMiddleware::requireSuperAdmin();
+        $body  = getBody();
+        $reason = trim($body['reason'] ?? '');
+
+        if (!$reason) { jsonError('Rejection reason is required', 400); }
+
+        $db   = Database::getConnection();
+        $stmt = $db->prepare('SELECT id, name FROM organizations WHERE id = ?');
+        $stmt->execute([$id]);
+        $org = $stmt->fetch();
+        if (!$org) { jsonError('Organization not found', 404); }
+
+        $db->prepare(
+            "UPDATE organizations SET status = 'rejected', is_verified = 0,
+             rejection_reason = ?, rejected_by = ?, rejected_at = NOW() WHERE id = ?"
+        )->execute([$reason, (int) $admin['id'], $id]);
+
+        // Get the org founder/admin email
+        $emailStmt = $db->prepare(
+            'SELECT u.email FROM users u
+             JOIN user_roles r ON r.user_id = u.id
+             WHERE u.organization_id = ? AND r.role = "ROLE_ADMIN"
+             LIMIT 1'
+        );
+        $emailStmt->execute([$id]);
+        $adminRow = $emailStmt->fetch();
+
+        if ($adminRow && $adminRow['email']) {
+            try {
+                (new EmailService())->sendOrgRejectionEmail($adminRow['email'], $org['name'], $reason);
+            } catch (\Throwable $e) {
+                error_log('Org rejection email failed: ' . $e->getMessage());
+            }
+        }
+
+        ActivityLogHelper::log($db, (int) $admin['id'], $admin['username'], null,
+            'org_rejected', 'organization', $id, ['reason' => $reason]);
+
+        jsonResponse(['message' => 'Organization rejected']);
     }
 
     public function index(): void

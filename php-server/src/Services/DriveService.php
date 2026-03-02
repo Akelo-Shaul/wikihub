@@ -1,4 +1,5 @@
 <?php
+// Copyright (c) 2026 WP-FOSS (bryan@wpfoss.com). WikiHub Source-Available License. See LICENSE in project root.
 
 namespace App\Services;
 
@@ -7,16 +8,12 @@ use Exception;
 
 class DriveService
 {
-    private string $clientId;
-    private string $clientSecret;
     private ?string $accessToken = null;
     private ?int $userId = null;
 
     public function __construct(?int $userId = null)
     {
-        $this->clientId     = $_ENV['GOOGLE_CLIENT_ID'] ?? '';
-        $this->clientSecret = $_ENV['GOOGLE_CLIENT_SECRET'] ?? '';
-        $this->userId       = $userId;
+        $this->userId = $userId;
 
         if ($userId) {
             $this->accessToken = $this->refreshAccessToken($userId);
@@ -38,21 +35,7 @@ class DriveService
         }
 
         $refreshToken = $this->decrypt($user['google_refresh_token']);
-        
-        $url = 'https://oauth2.googleapis.com/token';
-        $params = [
-            'client_id'     => $this->clientId,
-            'client_secret' => $this->clientSecret,
-            'refresh_token' => $refreshToken,
-            'grant_type'    => 'refresh_token',
-        ];
-
-        $ch = curl_init($url);
-        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-        curl_setopt($ch, CURLOPT_POSTFIELDS, http_build_query($params));
-        $response = curl_exec($ch);
-        $data = json_decode($response, true);
-        curl_close($ch);
+        $data = $this->callRelay('refresh', ['refresh_token' => $refreshToken]);
 
         if (isset($data['access_token'])) {
             return $data['access_token'];
@@ -66,23 +49,26 @@ class DriveService
      */
     public function exchangeCode(string $code): array
     {
-        $url = 'https://oauth2.googleapis.com/token';
-        $params = [
-            'client_id'     => $this->clientId,
-            'client_secret' => $this->clientSecret,
-            'code'          => $code,
-            'grant_type'    => 'authorization_code',
-            'redirect_uri'  => 'postmessage',
-        ];
+        return $this->callRelay('exchange', ['code' => $code]);
+    }
 
+    private function callRelay(string $action, array $body): array
+    {
+        $url = ($_ENV['OAUTH_PROXY_URL'] ?? '') . '?action=' . $action;
+        if (!$url || $url === '?action=' . $action) {
+            return ['error' => 'oauth_proxy_not_configured', 'error_description' => 'OAUTH_PROXY_URL is not set in .env'];
+        }
         $ch = curl_init($url);
-        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-        curl_setopt($ch, CURLOPT_POSTFIELDS, http_build_query($params));
-        $response = curl_exec($ch);
-        $data = json_decode($response, true);
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_POST           => true,
+            CURLOPT_POSTFIELDS     => json_encode($body),
+            CURLOPT_HTTPHEADER     => ['Content-Type: application/json'],
+            CURLOPT_TIMEOUT        => 15,
+        ]);
+        $res = curl_exec($ch);
         curl_close($ch);
-
-        return $data;
+        return json_decode($res ?: '{}', true) ?? ['error' => 'relay_invalid_response'];
     }
 
     /**

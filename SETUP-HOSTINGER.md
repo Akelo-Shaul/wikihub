@@ -38,15 +38,38 @@ In **hPanel → Databases → MySQL Databases**, record:
 - Username (e.g. `u450487460_SXvvwRDF1_wpfoss`)
 - Password
 
-You will need these for the `.env` file in Step 2.
+You will need these in Step 2 (`.env`) **or** when running the web installer.
 
 ### 1b. Run the Schema
+
+> **Preferred for fresh installs:** Skip this step and use the **Web Installer** instead (see Step 5). The installer runs all SQL automatically.
+
+If you prefer to set up the database manually:
 
 1. Click **Enter phpMyAdmin** next to your database
 2. Click the **SQL** tab
 3. Paste the full contents of `php-server/database/schema.sql` and click **Go**
 
-This creates all required tables: `users`, `organizations`, `categories`, `links`, `user_roles`, `jwt_blacklist`, and `password_reset_tokens`.
+This creates all required tables:
+
+| Table | Purpose |
+|---|---|
+| `organizations` | Single org record (name, status, Drive folder) |
+| `users` | Accounts with TOTP 2FA columns |
+| `user_roles` | ROLE_OWNER, ROLE_ADMIN, ROLE_USER, custom roles |
+| `custom_roles` | Admin-created department/team roles |
+| `categories` | Link categories with visibility ACL |
+| `category_user_access` | Per-user restricted category grants |
+| `category_role_access` | Per-role restricted category grants |
+| `links` | Individual links with ordering |
+| `jwt_blacklist` | Invalidated tokens on logout |
+| `password_reset_tokens` | Password reset + invite tokens |
+| `login_attempts` | Rate-limiting (5 fails / 15 min) |
+| `feedback` | User feedback submissions |
+| `activity_log` | Immutable admin audit trail |
+| `notifications` | In-app per-user notifications |
+| `platform_announcements` | Owner-broadcast announcements |
+| `announcement_dismissals` | Per-user dismissal records |
 
 > **Note:** All tables use `CREATE TABLE IF NOT EXISTS`, so re-running the schema on an existing database is safe — it will not overwrite existing data or duplicate tables.
 
@@ -68,6 +91,10 @@ This installs PHPMailer (for password reset emails) and Firebase JWT (for authen
 > If `composer.json` has changed since the last build, run `composer install` again before zipping to update `vendor/`.
 
 ### 2b. Review the Production `.env`
+
+> **Fresh install using the web installer:** You can skip this step — the installer writes `.env` for you during Step 5. The `.env.production` in the zip just needs non-conflicting placeholder values; the installer will overwrite it.
+
+> **Upgrade / redeployment:** Keep `.env.production` in sync with what is currently on the server before re-zipping, otherwise the zip will overwrite the live secrets.
 
 The file `php-server/.env.production` is copied into the zip as `.env`. Confirm it has the correct values before creating the zip:
 
@@ -288,60 +315,87 @@ public_html/
 
 ---
 
-## Step 5: Create the First Admin Account
+## Step 5: First-Run Setup — Create the Owner Account
 
-The application has no seed admin user — the first admin must sign up through the app and then be promoted via SQL.
-
-1. Visit **https://fundibora.ke** and sign up with your admin credentials
-2. In **phpMyAdmin → SQL tab**, run the following (replace `your_username`):
-
-```sql
--- Mark the account as verified (skips the email verification requirement)
-UPDATE users SET verified = 1 WHERE username = 'your_username';
-
--- Grant admin role
-INSERT IGNORE INTO user_roles (user_id, role)
-  SELECT id, 'ROLE_ADMIN' FROM users WHERE username = 'your_username';
-
--- Ensure the base user role is also present
-INSERT IGNORE INTO user_roles (user_id, role)
-  SELECT id, 'ROLE_USER' FROM users WHERE username = 'your_username';
-```
-
-3. Sign in at **https://fundibora.ke** — you should now see the **User Management** option in the navigation menu
+The application ships with **no users** — the first owner account must be created during initial setup. There are two methods:
 
 ---
 
-## Step 6: Link Admin to an Organization
+### Method A: Web Installer (Recommended)
 
-If the admin belongs to an organization, create it and link it now. All users subsequently created by this admin through the User Management page will automatically be assigned to the same organization.
+The installer is included in the PHP zip at `install.php`. After extracting the zip:
+
+1. Visit **`https://fundibora.ke/api/install.php`** in your browser
+2. Fill in all fields:
+   - **Database** — host, port, name, user, password
+   - **Application URL** — `https://fundibora.ke` (used for CORS)
+   - **JWT Secret** — leave blank to auto-generate
+   - **Organization Name** — your company / team name
+   - **Owner Username / Email / Password**
+   - **SMTP (optional)** — for invite emails
+3. Click **Install Now**
+
+The installer will:
+- Test the database connection
+- Create all tables (equivalent to running `schema.sql`)
+- Create the organization (status = `verified`)
+- Create the owner user with `ROLE_OWNER` + `ROLE_USER`
+- Write `public_html/api/.env`
+- **Self-delete** (the `install.php` file is removed automatically)
+
+Sign in at **`https://fundibora.ke`** with the credentials you chose.
+
+> **Security:** If the install fails partway through, delete `install.php` manually via File Manager before retrying, then re-upload it from the zip.
+
+---
+
+### Method B: Manual SQL (fallback)
+
+If you prefer not to use the installer, or need to bootstrap a database that was already set up via `schema.sql`:
 
 ```sql
--- Create the organization
-INSERT INTO organizations (name) VALUES ('Your Organization Name');
+-- 1. Create the organization (verified from the start)
+INSERT INTO organizations (name, is_verified, status)
+    VALUES ('Your Organization Name', 1, 'verified');
 
--- Link it to the admin user
-UPDATE users
-SET organization_id = LAST_INSERT_ID()
-WHERE username = 'your_username';
+-- 2. Create the owner user
+--    Generate a bcrypt hash first in your terminal:
+--    php -r "echo password_hash('YourPassword', PASSWORD_BCRYPT) . PHP_EOL;"
+INSERT INTO users (username, email, password, verified, organization_id)
+    VALUES ('admin', 'admin@example.com', 'PASTE_BCRYPT_HASH_HERE', 1,
+            (SELECT id FROM organizations WHERE name = 'Your Organization Name'));
+
+-- 3. Grant ROLE_OWNER (and ROLE_USER so the roles list is complete)
+INSERT INTO user_roles (user_id, role)
+    SELECT id, 'ROLE_OWNER' FROM users WHERE username = 'admin';
+INSERT INTO user_roles (user_id, role)
+    SELECT id, 'ROLE_USER'  FROM users WHERE username = 'admin';
 ```
 
-Verify the link:
+Verify it worked:
 
 ```sql
-SELECT u.username, u.email, o.name AS organization
+SELECT u.username, u.email, u.verified,
+       o.name AS organization, o.status AS org_status,
+       GROUP_CONCAT(r.role) AS roles
 FROM users u
 LEFT JOIN organizations o ON u.organization_id = o.id
-WHERE u.username = 'your_username';
+LEFT JOIN user_roles r    ON r.user_id = u.id
+WHERE u.username = 'admin'
+GROUP BY u.id;
 ```
+
+Expected result: `verified=1`, `org_status=verified`, `roles=ROLE_OWNER,ROLE_USER`.
+
+Sign in at **`https://fundibora.ke`**.
 
 ---
 
-## Step 7: Verify the Deployment
+## Step 6: Verify the Deployment
 
 Run these checks after deploying to confirm everything works before sharing the URL.
 
-### 7a. Check Server File Structure
+### 6a. Check Server File Structure
 
 Create a temporary file named `test.php` in `public_html/api/` via File Manager:
 
@@ -373,10 +427,11 @@ htaccess_exists : True
 ```
 
 - If `autoload_exists` is `False` → vendor folder extracted with wrong paths. Re-run the zip script and re-upload.
-- If `env_exists` is `False` → `.env` was not included in the zip. Check the zip script's copy step for `.env.production`.
+- If `env_exists` is `False` and you used the web installer → installer not yet run, or it failed before writing `.env`. Run the installer at `/api/install.php`.
+- If `env_exists` is `False` and you used the manual method → `.env` was not included in the zip. Check the zip script's copy step for `.env.production`.
 - If `src_exists` is `False` → `src/` folder extracted incorrectly or is missing.
 
-### 7b. Check Database Connection
+### 6b. Check Database Connection
 
 Replace `test.php` contents with:
 
@@ -406,7 +461,7 @@ Invoke-RestMethod -Uri "https://fundibora.ke/api/test.php"
 
 Expected: `db: connected`. If you see `Access denied`, the database credentials in `.env` are wrong — verify `DB_USER`, `DB_PASS`, and ensure `DB_HOST=localhost` (not `127.0.0.1`).
 
-### 7c. Test a Live API Endpoint
+### 6c. Test a Live API Endpoint
 
 Once the database connection passes, test an actual route to confirm routing, JWT, and the database are all working together:
 
@@ -416,13 +471,13 @@ Invoke-RestMethod -Uri "https://fundibora.ke/api/index.php?_url=/auth/signin" -M
 
 A successful login returns a JSON object with `token`, `username`, `email`, `roles`, and `organizationName`. An invalid credential returns `{"message":"Invalid username or password"}` with a 401 status — this still confirms the API is routing and querying the database correctly.
 
-### 7d. Delete the Test File
+### 6d. Delete the Test File
 
 **Delete `test.php` from `public_html/api/` immediately after testing.** Leaving it accessible exposes internal PHP paths and environment variable keys publicly.
 
 ---
 
-## Step 8: Configure Email (SMTP)
+## Step 7: Configure Email (SMTP)
 
 The password reset feature sends emails via SMTP. The current configuration uses Gmail with an App Password. To verify email works after deployment:
 
@@ -448,7 +503,7 @@ SMTP_FROM=noreply@fundibora.ke
 
 ---
 
-## Step 9: Google OAuth Setup for Production
+## Step 8: Google OAuth Setup for Production
 
 Google OAuth is required for the "Sign in with Google" feature on the login/signup pages, and for the "Export to Google" (Sheets, Docs, Drive) feature in the Export/Import modal.
 
@@ -510,7 +565,7 @@ Currently the OAuth consent screen is in "Testing" mode, which means only manual
 
 ---
 
-## Step 10: Google Apps Script (Optional — Automated Export/Import)
+## Step 9: Google Apps Script (Optional — Automated Export/Import)
 
 The Google Apps Script is a separate automation tool that connects to the DMS API to export and import categories without manual download/upload. It is completely optional and runs independently of the deployed app.
 
@@ -613,6 +668,65 @@ Use this whenever you push updates to the live server.
 
 ---
 
+## First-Time Setup Wizard (SignupPage fallback)
+
+If you did not use the web installer, the `/signup` route doubles as a first-run wizard. On first visit it detects that no users exist and shows the setup form:
+
+1. Go to `https://your-domain.com/signup`
+2. Fill in Organization Name, Username, Email, Password
+3. Click **Create Setup**
+4. Sign in at `/` with the credentials you just created
+
+After setup, the `/signup` route shows an **Invite Only** message. New users can only join via an admin invite email.
+
+> **Note:** The owner account automatically receives `ROLE_USER`, `ROLE_ADMIN`, and `ROLE_OWNER`. Only the owner can connect Google Drive for the organization.
+
+---
+
+## Two-Factor Authentication (2FA) Setup
+
+WP-FOSS supports TOTP-based 2FA compatible with **Google Authenticator**, **Authy**, and any other RFC 6238 app.
+
+### PHP Requirements
+
+2FA uses HMAC-SHA1 which requires the **hash** extension. On Hostinger shared hosting this is enabled by default. No additional libraries are needed — the implementation is built-in.
+
+### Enabling 2FA (per user)
+
+1. Sign in to your account
+2. Click the gear icon → **Account Settings**
+3. Scroll to **Two-Factor Authentication**
+4. Click **Set Up 2FA** — a QR code and a manual key will appear
+5. Open **Google Authenticator** on your phone:
+   - Tap **+** → **Scan a QR code** → point camera at the QR code
+   - OR tap **+** → **Enter a setup key** → paste the manual key, choose **Time based**
+6. Enter the 6-digit code shown in the app into the confirmation field
+7. Click **Enable 2FA** — you will see "2FA is enabled" confirmation
+
+From the next login, you will be asked for the 6-digit code after entering your password.
+
+### Disabling 2FA
+
+1. Go to Account Settings → Two-Factor Authentication
+2. Click **Disable 2FA**
+3. Enter your current 6-digit code and confirm
+
+### Admin: Resetting a User's 2FA
+
+If a user loses access to their authenticator app, an admin can reset their password from **Manage Users** (Reset Password button). The user will receive a reset email and can set a new password. 2FA is separate and must be re-enrolled by the user themselves after regaining access.
+
+> **Security note:** The TOTP secret is stored in the `users.totp_secret` column. It is only readable server-side. The QR code is generated client-side via a public QR image API using the `otpauth://` URI — no secret is sent to a third party.
+
+### Database columns required
+
+```sql
+ALTER TABLE users
+  ADD COLUMN totp_secret VARCHAR(32) NULL,
+  ADD COLUMN totp_enabled TINYINT(1) NOT NULL DEFAULT 0;
+```
+
+---
+
 ## Troubleshooting
 
 | Symptom | Likely Cause | Fix |
@@ -626,3 +740,6 @@ Use this whenever you push updates to the live server.
 | Password reset email not received | SMTP credentials wrong or App Password has spaces | Verify `SMTP_PASS` has no spaces; set `APP_ENV=local` to see the SMTP error |
 | Forgot password link says "invalid or expired" | Token expired (10 min window) or already used | Request a new reset link |
 | Signed-in user sees login page on back button | Browser cached the auth page before `PublicRoute` loaded | This is fixed — `PublicRoute` redirects authenticated users to `/dashboard` |
+| 2FA code rejected even when correct | Server time is out of sync | Check server time with `date` — Hostinger servers use UTC; your phone must also have correct time. TOTP allows ±1 window (±30 s). |
+| `/signup` shows "Invite Only" but you need first-time setup | Users already exist in the DB | Check `SELECT COUNT(*) FROM users;` — if > 0, setup is complete. Delete test rows if needed and retry. |
+| 2FA QR code not visible | Browser blocks third-party images | The QR is rendered via `api.qrserver.com` — ensure the browser is not blocking external images, or use the manual entry key instead. |

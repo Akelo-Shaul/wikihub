@@ -2,7 +2,14 @@ Options -MultiViews -Indexes
 
 <IfModule mod_rewrite.c>
     RewriteEngine On
-    RewriteRule ^(src|vendor|database)(/.*)?$ - [F,L]
+    RewriteBase /api/
+
+    # Block direct access to PHP source and Composer dependencies
+    RewriteRule ^(src|vendor)(/.*)? - [F,L]
+
+    RewriteCond %{REQUEST_FILENAME} !-f
+    RewriteCond %{REQUEST_FILENAME} !-d
+    RewriteRule ^(.*)$ index.php?_url=/$1 [QSA,L]
 </IfModule>
 
 <FilesMatch "^(\.env|composer\.json|composer\.lock|composer\.phar)$">

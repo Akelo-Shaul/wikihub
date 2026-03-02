@@ -1,13 +1,8 @@
 <?php
+// Copyright (c) 2026 WP-FOSS (bryan@wpfoss.com). WikiHub Source-Available License. See LICENSE in project root.
 
-// Works both when public/ is the doc root (BASE_PATH = parent)
-// and when everything is flat in one folder (BASE_PATH = __DIR__)
 define('BASE_PATH', is_file(__DIR__ . '/src/helpers.php') ? __DIR__ : dirname(__DIR__));
-
-// Autoloader loads helpers.php via the 'files' entry in composer.json
 require BASE_PATH . '/vendor/autoload.php';
-
-// loadEnv() is now available from helpers.php loaded above
 loadEnv(BASE_PATH . '/.env');
 
 use App\Controllers\AuthController;
@@ -19,6 +14,10 @@ use App\Controllers\PasswordResetController;
 use App\Controllers\WikiHubController;
 use App\Controllers\WebhookController;
 use App\Controllers\FeedbackController;
+use App\Controllers\UserController;
+use App\Controllers\NotificationsController;
+use App\Controllers\AnnouncementsController;
+use App\Controllers\RolesController;
 
 // ── CORS ─────────────────────────────────────────────────────────────────────
 $allowedOrigin = $_ENV['CORS_ORIGIN'] ?? 'http://localhost:3000';
@@ -58,15 +57,32 @@ function routeMatch(string $pattern, string $path, array &$params = []): bool
 $method = $_SERVER['REQUEST_METHOD'];
 $uri    = parse_url($_GET['_url'] ?? $_SERVER['PATH_INFO'] ?? $_SERVER['REDIRECT_URL'] ?? $_SERVER['REQUEST_URI'], PHP_URL_PATH);
 
-// Normalise: strip /api prefix so paths start with /auth, /admin, etc.
 $path = preg_replace('#^/api#', '', $uri);
 $path = '/' . trim($path, '/');
 
 $params = [];
 
 // ── Auth routes ───────────────────────────────────────────────────────────────
-if ($method === 'POST' && $path === '/auth/signin') {
+if ($method === 'GET' && $path === '/auth/setup-status') {
+    (new AuthController())->setupStatus();
+
+} elseif ($method === 'POST' && $path === '/auth/signin') {
     (new AuthController())->signin();
+
+} elseif ($method === 'POST' && $path === '/auth/2fa/verify') {
+    (new AuthController())->verifyTwoFactor();
+
+} elseif ($method === 'GET' && $path === '/auth/2fa/status') {
+    (new AuthController())->getTwoFactorStatus();
+
+} elseif ($method === 'POST' && $path === '/auth/2fa/setup') {
+    (new AuthController())->setupTwoFactor();
+
+} elseif ($method === 'POST' && $path === '/auth/2fa/enable') {
+    (new AuthController())->enableTwoFactor();
+
+} elseif ($method === 'POST' && $path === '/auth/2fa/disable') {
+    (new AuthController())->disableTwoFactor();
 
 } elseif ($method === 'POST' && $path === '/auth/google/signin') {
     (new AuthController())->googleSignin();
@@ -76,6 +92,15 @@ if ($method === 'POST' && $path === '/auth/signin') {
 
 } elseif ($method === 'DELETE' && $path === '/auth/google/link') {
     (new AuthController())->googleUnlink();
+
+} elseif ($method === 'POST' && $path === '/auth/google/connect-drive') {
+    (new AuthController())->connectDrive();
+
+} elseif ($method === 'POST' && $path === '/auth/google/disconnect-drive') {
+    (new AuthController())->disconnectDrive();
+
+} elseif ($method === 'GET' && $path === '/auth/google/drive-status') {
+    (new AuthController())->getDriveStatus();
 
 } elseif ($method === 'POST' && $path === '/auth/signup') {
     (new AuthController())->signup();
@@ -89,9 +114,32 @@ if ($method === 'POST' && $path === '/auth/signin') {
 } elseif ($method === 'POST' && $path === '/auth/reset-password') {
     (new PasswordResetController())->resetPassword();
 
+// ── User settings routes ──────────────────────────────────────────────────────
+} elseif ($method === 'GET' && $path === '/users/me') {
+    (new UserController())->profile();
+
+} elseif ($method === 'PUT' && $path === '/users/me/password') {
+    (new UserController())->changePassword();
+
+} elseif ($method === 'PUT' && $path === '/users/me/email') {
+    (new UserController())->changeEmail();
+
+// ── Custom roles routes ───────────────────────────────────────────────────────
+} elseif ($method === 'GET' && $path === '/roles') {
+    (new RolesController())->index();
+
+} elseif ($method === 'POST' && $path === '/roles') {
+    (new RolesController())->create();
+
+} elseif ($method === 'DELETE' && routeMatch('/roles/{id}', $path, $params)) {
+    (new RolesController())->delete((int) $params['id']);
+
 // ── Admin routes ──────────────────────────────────────────────────────────────
 } elseif ($method === 'GET' && $path === '/users/org-emails') {
     (new AdminController())->getOrgMemberEmails();
+
+} elseif ($method === 'GET' && $path === '/users/org-members') {
+    (new AdminController())->getOrgMembers();
 
 } elseif ($method === 'GET' && $path === '/admin/users') {
     (new AdminController())->getUsers();
@@ -111,30 +159,53 @@ if ($method === 'POST' && $path === '/auth/signin') {
 } elseif ($method === 'POST' && routeMatch('/admin/users/{id}/reset-password', $path, $params)) {
     (new AdminController())->resetUserPassword((int) $params['id']);
 
-} elseif ($method === 'GET' && $path === '/admin/organizations-with-users') {
-    (new AdminController())->getOrganizationsWithUsers();
+} elseif ($method === 'PUT' && routeMatch('/admin/users/{id}/resend-invite', $path, $params)) {
+    (new AdminController())->resendInvite((int) $params['id']);
 
-} elseif ($method === 'GET' && $path === '/admin/pending-organizations') {
-    (new AdminController())->getPendingOrganizations();
+} elseif ($method === 'GET' && $path === '/admin/users/pending/count') {
+    (new AdminController())->getPendingCount();
 
-} elseif ($method === 'POST' && routeMatch('/admin/verify-organization/{id}', $path, $params)) {
-    (new AdminController())->verifyOrganization((int) $params['id']);
+} elseif ($method === 'POST' && $path === '/admin/users/bulk') {
+    (new AdminController())->bulkUserAction();
 
-} elseif ($method === 'POST' && routeMatch('/admin/promote-superadmin/{id}', $path, $params)) {
-    (new AdminController())->promoteToSuperAdmin((int) $params['id']);
+} elseif ($method === 'POST' && $path === '/admin/transfer-admin') {
+    (new AdminController())->transferAdmin((int) (getBody()['targetUserId'] ?? 0));
+
+} elseif ($method === 'GET' && routeMatch('/admin/organizations/{id}/stats', $path, $params)) {
+    (new AdminController())->getOrgStats((int) $params['id']);
+
+} elseif ($method === 'GET' && $path === '/admin/links/duplicates') {
+    (new AdminController())->getDuplicateLinks();
+
+// ── Owner Google OAuth routes ─────────────────────────────────────────────────
+} elseif ($method === 'GET' && $path === '/owner/google-oauth') {
+    (new AdminController())->getGoogleOAuth();
+
+} elseif ($method === 'PUT' && $path === '/owner/google-oauth') {
+    (new AdminController())->saveGoogleOAuth();
+
+} elseif ($method === 'DELETE' && $path === '/owner/google-oauth') {
+    (new AdminController())->removeGoogleOAuth();
+
+// ── Owner announcements routes ────────────────────────────────────────────────
+} elseif ($method === 'POST' && $path === '/owner/announcements') {
+    (new AnnouncementsController())->create();
+
+} elseif ($method === 'GET' && $path === '/owner/announcements') {
+    (new AnnouncementsController())->list();
 
 // ── Organization routes ───────────────────────────────────────────────────────
-} elseif ($method === 'GET' && $path === '/organizations/public') {
-    (new OrganizationController())->listPublic();
-
 } elseif ($method === 'GET' && $path === '/organizations') {
     (new OrganizationController())->index();
 
-} elseif ($method === 'POST' && $path === '/organizations') {
-    (new OrganizationController())->create();
-
 } elseif ($method === 'PATCH' && routeMatch('/organizations/{id}/name', $path, $params)) {
     (new OrganizationController())->updateName((int) $params['id']);
+
+} elseif ($method === 'GET' && routeMatch('/organizations/{id}/drive-folder', $path, $params)) {
+    (new AdminController())->getOrgDriveFolder((int) $params['id']);
+
+} elseif ($method === 'PUT' && routeMatch('/organizations/{id}/drive-folder', $path, $params)) {
+    (new AdminController())->saveOrgDriveFolder((int) $params['id']);
 
 } elseif ($method === 'GET' && routeMatch('/organizations/{id}', $path, $params)) {
     (new OrganizationController())->show((int) $params['id']);
@@ -142,10 +213,7 @@ if ($method === 'POST' && $path === '/auth/signin') {
 } elseif ($method === 'PUT' && routeMatch('/organizations/{id}', $path, $params)) {
     (new OrganizationController())->update((int) $params['id']);
 
-} elseif ($method === 'DELETE' && routeMatch('/organizations/{id}', $path, $params)) {
-    (new OrganizationController())->delete((int) $params['id']);
-
-// ── Category routes (specific patterns first) ─────────────────────────────────
+// ── Category routes ────────────────────────────────────────────────────────────
 } elseif ($method === 'GET' && $path === '/categories/available') {
     (new CategoryController())->available();
 
@@ -179,13 +247,19 @@ if ($method === 'POST' && $path === '/auth/signin') {
 } elseif ($method === 'DELETE' && routeMatch('/categories/{id}/remove', $path, $params)) {
     (new CategoryController())->removeFromUser((int) $params['id']);
 
+} elseif ($method === 'GET' && routeMatch('/categories/{id}/access', $path, $params)) {
+    (new CategoryController())->getAccess((int) $params['id']);
+
+} elseif ($method === 'PUT' && routeMatch('/categories/{id}/access', $path, $params)) {
+    (new CategoryController())->setAccess((int) $params['id']);
+
 } elseif ($method === 'PUT' && routeMatch('/categories/{id}', $path, $params)) {
     (new CategoryController())->rename((int) $params['id']);
 
 } elseif ($method === 'DELETE' && routeMatch('/categories/{id}', $path, $params)) {
     (new CategoryController())->delete((int) $params['id']);
 
-// ── Link routes (specific patterns first) ─────────────────────────────────────
+// ── Link routes ────────────────────────────────────────────────────────────────
 } elseif ($method === 'PUT' && routeMatch('/links/category/{categoryId}/order', $path, $params)) {
     (new LinkController())->updateOrder((int) $params['categoryId']);
 
@@ -201,12 +275,18 @@ if ($method === 'POST' && $path === '/auth/signin') {
 } elseif ($method === 'POST' && routeMatch('/links/{id}/restore', $path, $params)) {
     (new LinkController())->restore((int) $params['id']);
 
+} elseif ($method === 'PUT' && routeMatch('/links/{id}/move', $path, $params)) {
+    (new LinkController())->move((int) $params['id']);
+
+} elseif ($method === 'POST' && routeMatch('/links/{id}/duplicate', $path, $params)) {
+    (new LinkController())->duplicate((int) $params['id']);
+
 } elseif ($method === 'PUT' && routeMatch('/links/{id}', $path, $params)) {
     (new LinkController())->update((int) $params['id']);
 
 } elseif ($method === 'DELETE' && routeMatch('/links/{id}', $path, $params)) {
     (new LinkController())->delete((int) $params['id']);
- 
+
 // ── WikiHub routes ────────────────────────────────────────────────────────────
 } elseif ($method === 'POST' && $path === '/wikihub/setup') {
     (new WikiHubController())->setup();
@@ -223,8 +303,27 @@ if ($method === 'POST' && $path === '/auth/signin') {
 } elseif ($method === 'POST' && $path === '/wikihub/import') {
     (new WikiHubController())->importFromDrive();
 
+} elseif ($method === 'POST' && $path === '/wikihub/apps-script/ping') {
+    (new WikiHubController())->appsScriptPing();
+
+} elseif ($method === 'POST' && $path === '/wikihub/read-for-import') {
+    (new WikiHubController())->readForImport();
+
 } elseif ($method === 'POST' && $path === '/webhooks/drive') {
     (new WebhookController())->handleDriveChange();
+
+// ── Notifications routes ──────────────────────────────────────────────────────
+} elseif ($method === 'GET' && $path === '/notifications') {
+    (new NotificationsController())->index();
+
+} elseif ($method === 'PUT' && $path === '/notifications/read-all') {
+    (new NotificationsController())->markAllRead();
+
+} elseif ($method === 'PUT' && routeMatch('/notifications/{id}/read', $path, $params)) {
+    (new NotificationsController())->markRead((int) $params['id']);
+
+} elseif ($method === 'POST' && routeMatch('/announcements/{id}/dismiss', $path, $params)) {
+    (new AnnouncementsController())->dismiss((int) $params['id']);
 
 // ── Feedback routes ───────────────────────────────────────────────────────────
 } elseif ($method === 'POST' && $path === '/feedback') {

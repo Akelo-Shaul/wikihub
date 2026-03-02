@@ -1,4 +1,5 @@
 <?php
+// Copyright (c) 2026 WP-FOSS (bryan@wpfoss.com). WikiHub Source-Available License. See LICENSE in project root.
 
 namespace App\Middleware;
 
@@ -59,32 +60,49 @@ class AuthMiddleware
     }
 
     /**
-     * Enforces ROLE_ADMIN.
+     * Enforces ROLE_ADMIN or ROLE_OWNER.
      */
     public static function requireAdmin(): array
     {
         $user = self::authenticate();
-        if (!in_array('ROLE_ADMIN', $user['roles']) && !in_array('ROLE_SUPER_ADMIN', $user['roles'])) {
+        if (!in_array('ROLE_ADMIN', $user['roles']) && !in_array('ROLE_OWNER', $user['roles'])) {
             jsonError('Access denied: admin role required', 403);
         }
         return $user;
     }
 
     /**
-     * Enforces ROLE_SUPER_ADMIN.
+     * Enforces ROLE_OWNER (top-level privilege).
      */
-    public static function requireSuperAdmin(): array
+    public static function requireOwner(): array
     {
         $user = self::authenticate();
-        if (!in_array('ROLE_SUPER_ADMIN', $user['roles'])) {
-            jsonError('Access denied: super admin role required', 403);
+        if (!in_array('ROLE_OWNER', $user['roles'])) {
+            jsonError('Access denied: owner role required', 403);
         }
         return $user;
     }
 
     private static function extractToken(): ?string
     {
-        $header = $_SERVER['HTTP_AUTHORIZATION'] ?? '';
+        // Try all the places different server environments put the Authorization header
+        $header = $_SERVER['HTTP_AUTHORIZATION']
+               ?? $_SERVER['REDIRECT_HTTP_AUTHORIZATION']
+               ?? '';
+
+        // PHP built-in server and some Apache/CGI setups strip the header from
+        // $_SERVER but it is still accessible via getallheaders()
+        if ($header === '' && function_exists('getallheaders')) {
+            $all = getallheaders();
+            // getallheaders() keys are case-insensitive in practice but vary by SAPI
+            foreach ($all as $k => $v) {
+                if (strcasecmp($k, 'Authorization') === 0) {
+                    $header = $v;
+                    break;
+                }
+            }
+        }
+
         if (preg_match('/^Bearer\s+(.+)$/i', $header, $m)) {
             return $m[1];
         }

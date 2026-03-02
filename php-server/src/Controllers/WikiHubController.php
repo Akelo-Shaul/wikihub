@@ -1,4 +1,5 @@
 <?php
+// Copyright (c) 2026 WP-FOSS (bryan@wpfoss.com). WikiHub Source-Available License. See LICENSE in project root.
 
 namespace App\Controllers;
 
@@ -270,11 +271,101 @@ class WikiHubController
         jsonResponse(['message' => 'Audit completed. All local items are mirrored or ready for sync.']);
     }
 
+    // POST /api/wikihub/apps-script/ping — verify AppScript URL is reachable
+    public function appsScriptPing(): void
+    {
+        $user   = AuthMiddleware::requireAdmin();
+        $body   = getBody();
+        $url    = trim($body['url']    ?? '');
+        $secret = trim($body['secret'] ?? '');
+
+        if (!$url || !$secret) { jsonError('URL and secret are required', 400); }
+        if (!filter_var($url, FILTER_VALIDATE_URL)) { jsonError('Invalid URL', 400); }
+
+        $ch = curl_init($url);
+        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        curl_setopt($ch, CURLOPT_POST, true);
+        curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode(['secret' => $secret, 'action' => 'ping']));
+        curl_setopt($ch, CURLOPT_HTTPHEADER, ['Content-Type: application/json']);
+        curl_setopt($ch, CURLOPT_TIMEOUT, 15);
+        $response = curl_exec($ch);
+        curl_close($ch);
+
+        $data = json_decode($response ?: '{}', true);
+
+        if (!empty($data['ok']) && !empty($data['result']['pong'])) {
+            $db = Database::getConnection();
+            $db->prepare('UPDATE organizations SET apps_script_url = ?, apps_script_secret = ? WHERE id = ?')
+               ->execute([$url, $secret, $user['organization_id']]);
+            jsonResponse(['ok' => true, 'message' => 'AppScript connected successfully']);
+        } else {
+            jsonError('AppScript ping failed: ' . ($data['error'] ?? 'No response'), 502);
+        }
+    }
+
+    // POST /api/wikihub/read-for-import — read Drive folder structure, return DMS-compatible JSON
+    public function readForImport(): void
+    {
+        $user      = AuthMiddleware::requireAdmin();
+        $body      = getBody();
+        $folderUrl = trim($body['folderUrl'] ?? '');
+
+        if (!$folderUrl) { jsonError('Folder URL required', 400); }
+
+        // Extract folder ID from URL or treat as raw ID
+        if (preg_match('#/folders/([a-zA-Z0-9_-]{10,})#', $folderUrl, $m)) {
+            $folderId = $m[1];
+        } elseif (preg_match('#[?&]id=([a-zA-Z0-9_-]{10,})#', $folderUrl, $m)) {
+            $folderId = $m[1];
+        } elseif (preg_match('/^[a-zA-Z0-9_-]{25,}$/', $folderUrl)) {
+            $folderId = $folderUrl;
+        } else {
+            jsonError('Could not extract folder ID from URL', 400);
+        }
+
+        try {
+            $drive      = new DriveService($user['id']);
+            $subfolders = $drive->listContents($folderId);
+            $categories = [];
+
+            foreach ($subfolders['files'] ?? [] as $subfolder) {
+                if ($subfolder['mimeType'] !== 'application/vnd.google-apps.folder') continue;
+
+                $items = $drive->listContents($subfolder['id']);
+                $links = [];
+
+                foreach ($items['files'] ?? [] as $item) {
+                    $targetId   = $item['shortcutDetails']['targetId']       ?? $item['id'];
+                    $targetMime = $item['shortcutDetails']['targetMimeType'] ?? $item['mimeType'];
+                    $links[]    = [
+                        'title' => $item['name'],
+                        'url'   => $this->mimeTypeToUrl($targetId, $targetMime),
+                    ];
+                }
+
+                $categories[$subfolder['name']] = ['links' => $links];
+            }
+
+            jsonResponse(['categories' => $categories]);
+        } catch (\Exception $e) {
+            jsonError('Failed to read Drive folder: ' . $e->getMessage(), 500);
+        }
+    }
+
     private function extractFileId(string $url): string
     {
         if (preg_match('/[-\w]{25,}/', $url, $matches)) {
             return $matches[0];
         }
         return $url;
+    }
+
+    private function mimeTypeToUrl(string $id, string $mimeType): string
+    {
+        if (str_contains($mimeType, 'folder'))       return "https://drive.google.com/drive/folders/{$id}";
+        if (str_contains($mimeType, 'spreadsheet'))  return "https://docs.google.com/spreadsheets/d/{$id}";
+        if (str_contains($mimeType, 'presentation')) return "https://docs.google.com/presentation/d/{$id}";
+        if (str_contains($mimeType, 'document'))     return "https://docs.google.com/document/d/{$id}";
+        return "https://drive.google.com/file/d/{$id}";
     }
 }

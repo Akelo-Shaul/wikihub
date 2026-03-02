@@ -1,4 +1,5 @@
 <?php
+// Copyright (c) 2026 WP-FOSS (bryan@wpfoss.com). WikiHub Source-Available License. See LICENSE in project root.
 
 namespace App\Controllers;
 
@@ -110,9 +111,9 @@ class PasswordResetController
             jsonError('User not found', 404);
         }
 
-        // Update the password
+        // Update the password and clear force_password_change
         $hashed = password_hash($newPassword, PASSWORD_BCRYPT);
-        $stmt   = $db->prepare('UPDATE users SET password = ? WHERE id = ?');
+        $stmt   = $db->prepare('UPDATE users SET password = ?, force_password_change = 0 WHERE id = ?');
         $stmt->execute([$hashed, $user['id']]);
 
         // Delete the token immediately (single-use)

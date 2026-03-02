@@ -1,4 +1,5 @@
 <?php
+// Copyright (c) 2026 WP-FOSS (bryan@wpfoss.com). WikiHub Source-Available License. See LICENSE in project root.
 
 namespace App\Controllers;
 
@@ -16,7 +17,7 @@ class CategoryController
         $db      = Database::getConnection();
         $isAdmin = in_array('ROLE_ADMIN', $user['roles']);
 
-        $all = $this->getVisibleCategories($db, $isAdmin, $user['organization_id'] ?? null);
+        $all = $this->getVisibleCategories($db, $isAdmin, $user['organization_id'] ?? null, (int) $user['id']);
         $raw = $user['dashboard_category_ids'] ?? null;
 
         // Default mode (never customised): every category is on the dashboard
@@ -39,7 +40,7 @@ class CategoryController
         $db      = Database::getConnection();
         $isAdmin = in_array('ROLE_ADMIN', $user['roles']);
 
-        $all          = $this->getVisibleCategories($db, $isAdmin, $user['organization_id'] ?? null);
+        $all          = $this->getVisibleCategories($db, $isAdmin, $user['organization_id'] ?? null, (int) $user['id']);
         $dashboardIds = $this->getDashboardIds($user);
 
         if (empty($dashboardIds)) {
@@ -71,14 +72,29 @@ class CategoryController
             jsonError('Title is required', 400);
         }
 
-        $db    = Database::getConnection();
-        $orgId = $user['organization_id'] ?? null;
-        $stmt  = $db->prepare("INSERT INTO categories (title, description, organization_id, min_role) VALUES (?, ?, ?, 'ROLE_USER')");
-        $stmt->execute([$title, $desc ?: null, $orgId]);
+        $db         = Database::getConnection();
+        $orgId      = $user['organization_id'] ?? null;
+        $visibility = in_array($body['visibility'] ?? 'public', ['public','restricted','draft'], true)
+            ? ($body['visibility'] ?? 'public') : 'public';
+        $stmt = $db->prepare("INSERT INTO categories (title, description, organization_id, min_role, visibility) VALUES (?, ?, ?, 'ROLE_USER', ?)");
+        $stmt->execute([$title, $desc ?: null, $orgId, $visibility]);
         $categoryId = (int) $db->lastInsertId();
 
         // Auto-add to creator's dashboard
         $this->addCategoryToUserDashboard($db, (int) $user['id'], $categoryId);
+
+        // Notify all verified org users about new category
+        if ($orgId) {
+            $msg = $user['username'] . ' created a new category: ' . $title;
+            try {
+                $notifStmt = $db->prepare(
+                    "INSERT INTO notifications (user_id, type, message)
+                     SELECT id, 'category_created', ? FROM users
+                     WHERE organization_id = ? AND verified = 1 AND id != ?"
+                );
+                $notifStmt->execute([$msg, $orgId, (int) $user['id']]);
+            } catch (\PDOException $e) { /* notifications table may not exist yet */ }
+        }
 
         $stmt = $db->prepare('SELECT * FROM categories WHERE id = ?');
         $stmt->execute([$categoryId]);
@@ -103,7 +119,7 @@ class CategoryController
         $db = Database::getConnection();
 
         // Org admins may only rename their own org's categories
-        if (!in_array('ROLE_SUPER_ADMIN', $user['roles'])) {
+        if (!in_array('ROLE_OWNER', $user['roles'])) {
             $check = $db->prepare('SELECT organization_id FROM categories WHERE id = ?');
             $check->execute([$id]);
             $row = $check->fetch();
@@ -113,9 +129,19 @@ class CategoryController
             }
         }
 
-        if ($desc !== null) {
+        $visibilityRaw = $body['visibility'] ?? null;
+        $visibility    = ($visibilityRaw !== null && in_array($visibilityRaw, ['public','restricted','draft'], true))
+            ? $visibilityRaw : null;
+
+        if ($desc !== null && $visibility !== null) {
+            $stmt = $db->prepare('UPDATE categories SET title = ?, description = ?, visibility = ? WHERE id = ?');
+            $stmt->execute([$title, $desc ?: null, $visibility, $id]);
+        } elseif ($desc !== null) {
             $stmt = $db->prepare('UPDATE categories SET title = ?, description = ? WHERE id = ?');
             $stmt->execute([$title, $desc ?: null, $id]);
+        } elseif ($visibility !== null) {
+            $stmt = $db->prepare('UPDATE categories SET title = ?, visibility = ? WHERE id = ?');
+            $stmt->execute([$title, $visibility, $id]);
         } else {
             $stmt = $db->prepare('UPDATE categories SET title = ? WHERE id = ?');
             $stmt->execute([$title, $id]);
@@ -224,7 +250,7 @@ class CategoryController
         $db   = Database::getConnection();
 
         // Org admins may only delete their own org's categories
-        if (!in_array('ROLE_SUPER_ADMIN', $user['roles'])) {
+        if (!in_array('ROLE_OWNER', $user['roles'])) {
             $check = $db->prepare('SELECT organization_id FROM categories WHERE id = ?');
             $check->execute([$id]);
             $row = $check->fetch();
@@ -570,7 +596,7 @@ class CategoryController
 
         if ($action === 'delete') {
             $placeholders = implode(',', array_fill(0, count($ids), '?'));
-            if (in_array('ROLE_SUPER_ADMIN', $user['roles'])) {
+            if (in_array('ROLE_OWNER', $user['roles'])) {
                 $stmt = $db->prepare("DELETE FROM categories WHERE id IN ({$placeholders})");
                 $stmt->execute($ids);
             } else {
@@ -610,23 +636,112 @@ class CategoryController
 
     // ── Private helpers ────────────────────────────────────────────────────────
 
-    private function getVisibleCategories(PDO $db, bool $isAdmin, ?int $orgId = null): array
+    private function getVisibleCategories(PDO $db, bool $isAdmin, ?int $orgId = null, ?int $userId = null): array
     {
-        if ($orgId !== null) {
-            $roleClause = $isAdmin ? '' : "AND min_role = 'ROLE_USER'";
-            $stmt = $db->prepare(
-                "SELECT * FROM categories WHERE (organization_id = ? OR organization_id IS NULL) {$roleClause} ORDER BY id"
-            );
-            $stmt->execute([$orgId]);
-        } else {
-            if ($isAdmin) {
-                $stmt = $db->query('SELECT * FROM categories ORDER BY id');
+        try {
+            if ($orgId !== null) {
+                $roleClause = $isAdmin ? '' : "AND min_role = 'ROLE_USER'";
+                $visibilityClause = $userId !== null
+                    ? "AND (
+                        c.visibility = 'public'
+                        OR (c.visibility = 'draft' AND {$isAdmin} = 1)
+                        OR (c.visibility = 'restricted' AND EXISTS (
+                            SELECT 1 FROM category_role_access cra
+                            INNER JOIN user_roles ur ON ur.role = cra.role_name AND ur.user_id = {$userId}
+                            WHERE cra.category_id = c.id
+                        ))
+                      )"
+                    : "AND c.visibility != 'draft'";
+
+                $stmt = $db->prepare(
+                    "SELECT c.* FROM categories c
+                     WHERE (c.organization_id = ? OR c.organization_id IS NULL)
+                     {$roleClause}
+                     {$visibilityClause}
+                     ORDER BY c.id"
+                );
+                $stmt->execute([$orgId]);
             } else {
-                $stmt = $db->prepare("SELECT * FROM categories WHERE min_role = 'ROLE_USER' ORDER BY id");
-                $stmt->execute();
+                if ($isAdmin) {
+                    $stmt = $db->query('SELECT * FROM categories ORDER BY id');
+                } else {
+                    $stmt = $db->prepare("SELECT * FROM categories WHERE min_role = 'ROLE_USER' AND visibility != 'draft' ORDER BY id");
+                    $stmt->execute();
+                }
             }
+            return $stmt->fetchAll();
+        } catch (\PDOException $e) {
+            // visibility column or category_user_access table may not exist yet — fall back to simple query
+            error_log('getVisibleCategories fallback (run migrations): ' . $e->getMessage());
+            if ($orgId !== null) {
+                $stmt = $db->prepare(
+                    "SELECT * FROM categories
+                     WHERE (organization_id = ? OR organization_id IS NULL)
+                     ORDER BY id"
+                );
+                $stmt->execute([$orgId]);
+            } else {
+                $stmt = $db->query('SELECT * FROM categories ORDER BY id');
+            }
+            return $stmt->fetchAll();
         }
-        return $stmt->fetchAll();
+    }
+
+    public function setAccess(int $id): void
+    {
+        $user = AuthMiddleware::requireAdmin();
+        $db   = Database::getConnection();
+        $body = getBody();
+
+        $visibility = $body['visibility'] ?? 'public';
+        $roleNames  = array_values(array_filter(array_map('trim', $body['roleNames'] ?? []), 'strlen'));
+
+        if (!in_array($visibility, ['public', 'restricted', 'draft'], true)) {
+            jsonError('Invalid visibility value', 400);
+        }
+
+        $stmt = $db->prepare('SELECT id FROM categories WHERE id = ? AND organization_id = ?');
+        $stmt->execute([$id, $user['organization_id']]);
+        if (!$stmt->fetch()) { jsonError('Category not found', 404); }
+
+        $db->prepare('UPDATE categories SET visibility = ? WHERE id = ?')->execute([$visibility, $id]);
+
+        try {
+            $db->prepare('DELETE FROM category_role_access WHERE category_id = ?')->execute([$id]);
+            if ($visibility === 'restricted' && !empty($roleNames)) {
+                $ins = $db->prepare('INSERT IGNORE INTO category_role_access (category_id, role_name) VALUES (?, ?)');
+                foreach ($roleNames as $roleName) {
+                    $ins->execute([$id, $roleName]);
+                }
+            }
+        } catch (\PDOException $e) {
+            error_log('category_role_access missing: ' . $e->getMessage());
+        }
+
+        jsonResponse(['message' => 'Category access updated']);
+    }
+
+    public function getAccess(int $id): void
+    {
+        $user = AuthMiddleware::requireAdmin();
+        $db   = Database::getConnection();
+
+        $stmt = $db->prepare('SELECT id, visibility FROM categories WHERE id = ? AND organization_id = ?');
+        $stmt->execute([$id, $user['organization_id']]);
+        $cat = $stmt->fetch();
+        if (!$cat) { jsonError('Category not found', 404); }
+
+        $grantedRoles = [];
+        try {
+            $grantedStmt = $db->prepare('SELECT role_name FROM category_role_access WHERE category_id = ?');
+            $grantedStmt->execute([$id]);
+            $grantedRoles = array_column($grantedStmt->fetchAll(), 'role_name');
+        } catch (\PDOException $e) { /* table may not exist yet */ }
+
+        jsonResponse([
+            'visibility'   => $cat['visibility'] ?? 'public',
+            'grantedRoles' => $grantedRoles,
+        ]);
     }
 
     private function getDashboardIds(array $user): array
@@ -680,6 +795,7 @@ class CategoryController
             'title'       => $cat['title'],
             'description' => $cat['description'] ?? null,
             'minRole'     => $cat['min_role'],
+            'visibility'  => $cat['visibility'] ?? 'public',
             'links'       => $this->getLinksForCategory($db, (int) $cat['id'], $user),
         ];
     }

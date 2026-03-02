@@ -1,4 +1,5 @@
 <?php
+// Copyright (c) 2026 WP-FOSS (bryan@wpfoss.com). WikiHub Source-Available License. See LICENSE in project root.
 
 namespace App\Controllers;
 
@@ -27,17 +28,32 @@ class LinkController
         if (!$cat) {
             jsonError('Category not found', 404);
         }
-        // Org admins may only add links to their own org's categories
-        if (!in_array('ROLE_SUPER_ADMIN', $user['roles'])) {
-            if ($cat['organization_id'] === null
-                || (int) $cat['organization_id'] !== (int) $user['organization_id']) {
-                jsonError('Category not found', 404);
-            }
+        if ($cat['organization_id'] === null
+            || (int) $cat['organization_id'] !== (int) $user['organization_id']) {
+            jsonError('Category not found', 404);
         }
 
         $stmt = $db->prepare('INSERT INTO links (title, url, category_id, description) VALUES (?, ?, ?, ?)');
         $stmt->execute([$title, $url, $categoryId, $desc ?: null]);
         $newId = (int) $db->lastInsertId();
+
+        // Notify all verified org users about the new link
+        $catTitle = $cat['title'] ?? 'a category';
+        $msg = $user['username'] . ' added link "' . $title . '" to ' . $catTitle;
+        try {
+            // Get category title
+            $cStmt = $db->prepare('SELECT title FROM categories WHERE id = ?');
+            $cStmt->execute([$categoryId]);
+            $cRow     = $cStmt->fetch();
+            $catTitle = $cRow['title'] ?? $catTitle;
+            $msg      = $user['username'] . ' added "' . $title . '" to ' . $catTitle;
+
+            $db->prepare(
+                "INSERT INTO notifications (user_id, type, message)
+                 SELECT id, 'link_added', ? FROM users
+                 WHERE organization_id = ? AND verified = 1 AND id != ?"
+            )->execute([$msg, $user['organization_id'], (int) $user['id']]);
+        } catch (\PDOException $e) { /* notifications table may not exist yet */ }
 
         $stmt = $db->prepare('SELECT * FROM links WHERE id = ?');
         $stmt->execute([$newId]);
@@ -62,7 +78,7 @@ class LinkController
             jsonError('Link not found', 404);
         }
         // Org admins may only update their own org's links
-        if (!in_array('ROLE_SUPER_ADMIN', $user['roles'])) {
+        if (!in_array('ROLE_OWNER', $user['roles'])) {
             if ($link['cat_org_id'] === null
                 || (int) $link['cat_org_id'] !== (int) $user['organization_id']) {
                 jsonError('Link not found', 404);
@@ -92,7 +108,7 @@ class LinkController
         $db   = Database::getConnection();
 
         // Org admins may only delete their own org's links
-        if (!in_array('ROLE_SUPER_ADMIN', $user['roles'])) {
+        if (!in_array('ROLE_OWNER', $user['roles'])) {
             $check = $db->prepare(
                 'SELECT c.organization_id
                  FROM links l JOIN categories c ON c.id = l.category_id
@@ -227,6 +243,114 @@ class LinkController
         $stmt->execute([json_encode($linkOrderMap), $user['id']]);
 
         jsonResponse(['message' => 'Link order updated successfully!']);
+    }
+
+    public function move(int $id): void
+    {
+        $user = AuthMiddleware::authenticate();
+        $db   = Database::getConnection();
+
+        $body         = getBody();
+        $toCategoryId = (int) ($body['toCategoryId'] ?? 0);
+        if (!$toCategoryId) { jsonError('toCategoryId is required', 400); }
+
+        // Verify link exists and belongs to user's org
+        $linkStmt = $db->prepare(
+            'SELECT l.*, c.organization_id AS cat_org_id
+             FROM links l JOIN categories c ON c.id = l.category_id
+             WHERE l.id = ?'
+        );
+        $linkStmt->execute([$id]);
+        $link = $linkStmt->fetch();
+        if (!$link) { jsonError('Link not found', 404); }
+
+        if (!in_array('ROLE_OWNER', $user['roles'])) {
+            if ((int) ($link['cat_org_id'] ?? -1) !== (int) $user['organization_id']) {
+                jsonError('Link not found', 404);
+            }
+        }
+
+        // Verify target category belongs to same org
+        $catStmt = $db->prepare('SELECT id, organization_id FROM categories WHERE id = ?');
+        $catStmt->execute([$toCategoryId]);
+        $toCat = $catStmt->fetch();
+        if (!$toCat) { jsonError('Target category not found', 404); }
+
+        if (!in_array('ROLE_OWNER', $user['roles'])) {
+            if ((int) ($toCat['organization_id'] ?? -1) !== (int) $user['organization_id']) {
+                jsonError('Target category not found', 404);
+            }
+        }
+
+        // Get max display_order in target category
+        $maxOrder = $db->prepare('SELECT COALESCE(MAX(display_order), 0) + 1 FROM links WHERE category_id = ?');
+        $maxOrder->execute([$toCategoryId]);
+        $newOrder = (int) $maxOrder->fetchColumn();
+
+        $db->prepare('UPDATE links SET category_id = ?, display_order = ? WHERE id = ?')
+           ->execute([$toCategoryId, $newOrder, $id]);
+
+        $stmt = $db->prepare('SELECT * FROM links WHERE id = ?');
+        $stmt->execute([$id]);
+
+        jsonResponse($this->format($stmt->fetch()));
+    }
+
+    public function duplicate(int $id): void
+    {
+        $user = AuthMiddleware::authenticate();
+        $db   = Database::getConnection();
+
+        $body          = getBody();
+        $toCategoryIds = array_map('intval', $body['toCategoryIds'] ?? []);
+        if (empty($toCategoryIds)) { jsonError('toCategoryIds is required', 400); }
+
+        // Verify link exists and belongs to user's org
+        $linkStmt = $db->prepare(
+            'SELECT l.*, c.organization_id AS cat_org_id
+             FROM links l JOIN categories c ON c.id = l.category_id
+             WHERE l.id = ?'
+        );
+        $linkStmt->execute([$id]);
+        $link = $linkStmt->fetch();
+        if (!$link) { jsonError('Link not found', 404); }
+
+        if (!in_array('ROLE_OWNER', $user['roles'])) {
+            if ((int) ($link['cat_org_id'] ?? -1) !== (int) $user['organization_id']) {
+                jsonError('Link not found', 404);
+            }
+        }
+
+        $newLinks = [];
+        $insertStmt = $db->prepare(
+            'INSERT INTO links (title, url, description, category_id, display_order)
+             SELECT title, url, description, ?, COALESCE((SELECT MAX(display_order) + 1 FROM links WHERE category_id = ?), 1)
+             FROM links WHERE id = ?'
+        );
+
+        foreach ($toCategoryIds as $catId) {
+            // Verify target category
+            $catStmt = $db->prepare('SELECT id, organization_id FROM categories WHERE id = ?');
+            $catStmt->execute([$catId]);
+            $toCat = $catStmt->fetch();
+            if (!$toCat) { continue; }
+
+            if (!in_array('ROLE_OWNER', $user['roles'])) {
+                if ((int) ($toCat['organization_id'] ?? -1) !== (int) $user['organization_id']) { continue; }
+            }
+
+            $insertStmt->execute([$catId, $catId, $id]);
+            $newId = (int) $db->lastInsertId();
+
+            $fetchStmt = $db->prepare('SELECT * FROM links WHERE id = ?');
+            $fetchStmt->execute([$newId]);
+            $newLink = $fetchStmt->fetch();
+            if ($newLink) {
+                $newLinks[] = array_merge($this->format($newLink), ['categoryId' => $catId]);
+            }
+        }
+
+        jsonResponse($newLinks);
     }
 
     private function format(array $link): array

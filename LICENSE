@@ -1,91 +1,111 @@
-Copyright (c) 2026 WPFOSS. All rights reserved.
-
-PROPRIETARY SOFTWARE LICENSE
-
-This software and its source code, documentation, and all associated files
-(collectively, the "Software") are the exclusive property of WPFOSS ("Owner")
-and are protected by copyright law and international treaties.
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-AUTHORSHIP AND DEVELOPER RIGHTS
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-
+WikiHub Source-Available License
+Copyright (c) 2026 WP-FOSS (bryan@wpfoss.com)
 Original Author: Shaul — shaulakelo@gmail.com
 
-All intellectual property rights, including copyright, in and to the
-Software vest in and shall remain with the Original Author.
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+1. DEFINITIONS
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+"Software" means the WikiHub application and all associated source code,
+compiled output, configuration files, templates, documentation, and any
+other materials in this repository or distribution.
+
+"Licensee" means the individual or organisation that installs or uses the
+Software under this Licence.
+
+"Internal Use" means deployment and use of the Software exclusively for the
+Licensee's own internal organisational purposes, by the Licensee's own
+employees, contractors, or authorised users — and not for the benefit of
+any third party.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+2. GRANT OF LICENCE
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Subject to the conditions of this Licence, the copyright holder grants
+the Licensee a free, non-exclusive, non-transferable, worldwide licence to:
+
+  a) Install, deploy, and run the Software on servers owned or controlled
+     by the Licensee, for Internal Use on any number of instances.
+
+  b) Read, copy, and modify the source code for the purpose of customising
+     or extending the Software for Internal Use.
+
+  c) Create derivative works of the Software, provided those derivative
+     works are used solely for Internal Use and are not distributed.
+
+This Licence is free of charge. There is no purchase required to obtain
+or exercise these rights.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+3. RESTRICTIONS
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+The Licensee may NOT, without prior written permission from the copyright
+holder:
+
+  a) Distribute, publish, sell, sublicense, rent, lease, or otherwise
+     transfer the Software or any derivative work to any third party,
+     whether in source or compiled form.
+
+  b) Offer the Software or any derivative work as a hosted service, managed
+     service, or software-as-a-service (SaaS) product to third parties.
+
+  c) Use the Software as the basis for a competing product or service.
+
+  d) Remove or alter any copyright, trademark, or attribution notices
+     contained in the Software.
+
+  e) Use the WikiHub name or associated branding to endorse or promote
+     products derived from the Software without prior written consent.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+4. AUTHORSHIP AND ORIGINAL AUTHOR RIGHTS
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+All intellectual property rights in and to the Software vest in and shall
+remain with the Original Author.
 
 In the event of any commercialisation, acquisition, merger, public offering,
 licensing to a third party, or other transaction that generates revenue or
 consideration from the Software, the Original Author retains the right to:
 
-  (a) A share of net revenue or proceeds proportionate to their authorship
-      contribution, as agreed in writing prior to any such transaction;
-  (b) Attribution as the original creator of the Software in all public
-      communications, marketing materials, and legal filings;
-  (c) First right of refusal on any offer to acquire or license the Software
-      to a third party.
+  a) A share of net revenue or proceeds proportionate to their authorship
+     contribution, as agreed in writing prior to any such transaction.
 
-Any contributor who submits code, designs, or other intellectual property
-to the Software must sign a Contributor License Agreement (CLA) assigning
-copyright of their contribution to WPFOSS and the Original Author before
-their contribution is accepted. No contributor acquires ownership rights
-by virtue of contributing alone.
+  b) Attribution as the original creator of the Software in all public
+     communications, marketing materials, and legal filings.
+
+  c) First right of refusal on any offer to acquire or license the Software
+     to a third party.
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-GRANT OF USE
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-
-The Owner grants paying customers a limited, non-exclusive, non-transferable
-right to access and use the Software as a hosted service, solely for their
-internal business purposes, subject to the terms of their service agreement
-with the Owner.
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-RESTRICTIONS
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-
-You may not, without prior written permission from the Owner:
-
-  1. Copy, reproduce, or duplicate the Software or any part of it.
-  2. Modify, adapt, translate, or create derivative works based on the Software.
-  3. Distribute, sublicense, sell, resell, transfer, or otherwise make the
-     Software available to any third party.
-  4. Reverse engineer, decompile, disassemble, or attempt to derive the source
-     code of the Software.
-  5. Remove or alter any proprietary notices, labels, or marks on the Software.
-  6. Use the Software to build a competing product or service.
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-NO WARRANTY
+5. NO WARRANTY
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED. THE OWNER MAKES NO WARRANTIES REGARDING MERCHANTABILITY, FITNESS
-FOR A PARTICULAR PURPOSE, OR NON-INFRINGEMENT.
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE, AND NON-INFRINGEMENT. IN NO EVENT SHALL
+THE COPYRIGHT HOLDER OR ORIGINAL AUTHOR BE LIABLE FOR ANY CLAIM, DAMAGES,
+OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT, OR OTHERWISE,
+ARISING FROM, OUT OF, OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
+OTHER DEALINGS IN THE SOFTWARE.
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-LIMITATION OF LIABILITY
+6. TERMINATION
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-IN NO EVENT SHALL THE OWNER BE LIABLE FOR ANY INDIRECT, INCIDENTAL, SPECIAL,
-EXEMPLARY, OR CONSEQUENTIAL DAMAGES ARISING OUT OF OR IN CONNECTION WITH THE
-USE OR INABILITY TO USE THE SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
-SUCH DAMAGES.
+This Licence is effective until terminated. It terminates automatically
+if the Licensee breaches any of its terms. Upon termination, the Licensee
+must cease all use of the Software and destroy all copies in their possession.
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-TERMINATION
+7. GOVERNING LAW
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-Any breach of these terms automatically terminates your right to use the
-Software. Upon termination you must cease all use and destroy any copies
-in your possession.
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-GOVERNING LAW
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-
-This license shall be governed by and construed in accordance with the laws
+This Licence shall be governed by and construed in accordance with the laws
 of Kenya.
 
-For licensing inquiries contact: bryan@wpfoss.com
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+For permissions beyond the scope of this Licence, contact: bryan@wpfoss.com
