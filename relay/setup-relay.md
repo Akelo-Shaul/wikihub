@@ -176,7 +176,7 @@ Invoke-RestMethod -Uri "https://oauth.wpfoss.com/register.php" `
 **Test 3 — Admin page** (expect browser password prompt):
 ```
 Open in browser: https://oauth.wpfoss.com/admin.php
-Enter username: bryan  |  password: (what you set in Section 3)
+Enter username: brian  |  password: (what you set in Section 3)
 You should see the admin dashboard with the test.example.com domain listed as Pending.
 ```
 

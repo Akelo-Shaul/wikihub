@@ -10,7 +10,7 @@
 define('NOTIFY_EMAIL', 'brian@wpfoss.com');
 // domains.json lives one level above public_html — not accessible via HTTP
 define('DOMAINS_FILE', dirname(__DIR__) . '/domains.json');
-define('ZEPTOMAIL_KEY', 'wSsVR611+Bf4W6h6n2Wscb1qkQkBVl7yQUQriVOk7HT9TPnEp8c8wRHOBFX0GqRMRWc8RjBBrbwvmB8I1DANitktwgkDWiiF9mqRe1U4J3x17qnvhDzKWmhZlRuNLYoPwgRinGZnEsEl+g==');
+define('ZEPTOMAIL_KEY', 'wSsVR61y+R+iX/x+yjX+cu9pzFtUA1P2E04s0VGn4n75SPjK98c8xEXKUAGvSPNNRWJvFTcVorp4yx9UhDtb3IwpzA5WDyiF9mqRe1U4J3x17qnvhDzJX25VkROOKokMxgxonmhoFMxu');
 
 header('Content-Type: application/json');
 header('Access-Control-Allow-Origin: *');
@@ -47,7 +47,7 @@ if (!$alreadyExists) {
 
     // Notify via ZeptoMail
     $payload = json_encode([
-        'from'     => ['address' => 'noreply@wpfoss.com', 'name' => 'WikiHub Relay'],
+        'from'     => ['address' => 'noreply@wpfoss.com', 'name' => 'WikiHub'],
         'to'       => [['email_address' => ['address' => NOTIFY_EMAIL]]],
         'subject'  => 'New WikiHub Install: ' . $domain,
         'htmlbody' => '<p>A new WikiHub installation has registered with the relay:</p>' .

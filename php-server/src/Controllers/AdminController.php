@@ -1,5 +1,5 @@
 <?php
-// Copyright (c) 2026 WP-FOSS (bryan@wpfoss.com). WikiHub Source-Available License. See LICENSE in project root.
+// Copyright (c) 2026 WP-FOSS (hello@wpfoss.com). WikiHub Source-Available License. See LICENSE in project root.
 
 namespace App\Controllers;
 
@@ -473,7 +473,7 @@ class AdminController
         })();
 
         $userCount  = $s('SELECT COUNT(*) FROM users WHERE organization_id = ?', [$orgId]);
-        $adminCount = $s('SELECT COUNT(*) FROM users u JOIN user_roles r ON r.user_id = u.id WHERE u.organization_id = ? AND r.role IN ("ROLE_ADMIN","ROLE_OWNER")', [$orgId]);
+        $adminCount = $s('SELECT COUNT(DISTINCT u.id) FROM users u JOIN user_roles r ON r.user_id = u.id WHERE u.organization_id = ? AND r.role IN ("ROLE_ADMIN","ROLE_OWNER")', [$orgId]);
         $catCount   = $s('SELECT COUNT(*) FROM categories WHERE organization_id = ?', [$orgId]);
         $linkCount  = $s('SELECT COUNT(*) FROM links l JOIN categories c ON c.id = l.category_id WHERE c.organization_id = ?', [$orgId]);
 

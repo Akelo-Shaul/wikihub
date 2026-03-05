@@ -1,5 +1,5 @@
 <?php
-// Copyright (c) 2026 WP-FOSS (bryan@wpfoss.com). WikiHub Source-Available License. See LICENSE in project root.
+// Copyright (c) 2026 WP-FOSS (hello@wpfoss.com). WikiHub Source-Available License. See LICENSE in project root.
 
 namespace App\Controllers;
 
@@ -15,7 +15,7 @@ class CategoryController
     {
         $user    = AuthMiddleware::authenticate();
         $db      = Database::getConnection();
-        $isAdmin = in_array('ROLE_ADMIN', $user['roles']);
+        $isAdmin = in_array('ROLE_ADMIN', $user['roles']) || in_array('ROLE_OWNER', $user['roles']);
 
         $all = $this->getVisibleCategories($db, $isAdmin, $user['organization_id'] ?? null, (int) $user['id']);
         $raw = $user['dashboard_category_ids'] ?? null;
@@ -38,7 +38,7 @@ class CategoryController
     {
         $user    = AuthMiddleware::authenticate();
         $db      = Database::getConnection();
-        $isAdmin = in_array('ROLE_ADMIN', $user['roles']);
+        $isAdmin = in_array('ROLE_ADMIN', $user['roles']) || in_array('ROLE_OWNER', $user['roles']);
 
         $all          = $this->getVisibleCategories($db, $isAdmin, $user['organization_id'] ?? null, (int) $user['id']);
         $dashboardIds = $this->getDashboardIds($user);
@@ -83,16 +83,29 @@ class CategoryController
         // Auto-add to creator's dashboard
         $this->addCategoryToUserDashboard($db, (int) $user['id'], $categoryId);
 
-        // Notify all verified org users about new category
+        // Notify only users who can see this category
         if ($orgId) {
             $msg = $user['username'] . ' created a new category: ' . $title;
             try {
                 $notifStmt = $db->prepare(
                     "INSERT INTO notifications (user_id, type, message)
-                     SELECT id, 'category_created', ? FROM users
-                     WHERE organization_id = ? AND verified = 1 AND id != ?"
+                     SELECT DISTINCT u.id, 'category_created', ?
+                     FROM users u
+                     WHERE u.organization_id = ? AND u.verified = 1 AND u.id != ?
+                       AND (
+                           ? = 'public'
+                           OR EXISTS (
+                               SELECT 1 FROM category_role_access cra
+                               JOIN user_roles ur ON ur.role = cra.role_name AND ur.user_id = u.id
+                               WHERE cra.category_id = ?
+                           )
+                           OR EXISTS (
+                               SELECT 1 FROM user_roles ur2
+                               WHERE ur2.user_id = u.id AND ur2.role IN ('ROLE_ADMIN', 'ROLE_OWNER')
+                           )
+                       )"
                 );
-                $notifStmt->execute([$msg, $orgId, (int) $user['id']]);
+                $notifStmt->execute([$msg, $orgId, (int) $user['id'], $visibility, $categoryId]);
             } catch (\PDOException $e) { /* notifications table may not exist yet */ }
         }
 
@@ -641,10 +654,12 @@ class CategoryController
         try {
             if ($orgId !== null) {
                 $roleClause = $isAdmin ? '' : "AND min_role = 'ROLE_USER'";
+                $adminInt   = $isAdmin ? '1' : '0';
                 $visibilityClause = $userId !== null
                     ? "AND (
                         c.visibility = 'public'
-                        OR (c.visibility = 'draft' AND {$isAdmin} = 1)
+                        OR (c.visibility = 'draft' AND {$adminInt} = 1)
+                        OR (c.visibility = 'restricted' AND {$adminInt} = 1)
                         OR (c.visibility = 'restricted' AND EXISTS (
                             SELECT 1 FROM category_role_access cra
                             INNER JOIN user_roles ur ON ur.role = cra.role_name AND ur.user_id = {$userId}

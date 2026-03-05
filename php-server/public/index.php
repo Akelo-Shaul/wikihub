@@ -1,5 +1,5 @@
 <?php
-// Copyright (c) 2026 WP-FOSS (brian@wpfoss.com). WikiHub Source-Available License. See LICENSE in project root.
+// Copyright (c) 2026 WP-FOSS (hello@wpfoss.com). WikiHub Source-Available License. See LICENSE in project root.
 
 define('BASE_PATH', is_file(__DIR__ . '/src/helpers.php') ? __DIR__ : dirname(__DIR__));
 require BASE_PATH . '/vendor/autoload.php';
@@ -31,6 +31,105 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
     http_response_code(200);
     exit;
 }
+
+// ── Daily license check ───────────────────────────────────────────────────────
+// Skipped for dev installs (no WPFOSS_LICENSE_KEY in .env).
+// Uses a 24-hour cache in the `settings` table to avoid hitting the relay on
+// every request. After 4 consecutive daily failures (≥4 days) the API returns
+// 402 until the license is valid again.
+(function () {
+    $key         = $_ENV['WPFOSS_LICENSE_KEY']         ?? '';
+    $token       = $_ENV['WPFOSS_LICENSE_TOKEN']       ?? '';
+    $fingerprint = $_ENV['WPFOSS_LICENSE_FINGERPRINT'] ?? '';
+
+    if (!$key || !$token || !$fingerprint) {
+        return; // dev/local install — skip
+    }
+
+    try {
+        $db = \App\Database::getConnection();
+
+        // Read cached state
+        $row = $db->query(
+            "SELECT `value` FROM settings WHERE `key` = 'license_last_checked'"
+        )->fetch(\PDO::FETCH_ASSOC);
+
+        $lastChecked = $row ? (int)$row['value'] : 0;
+
+        if ((time() - $lastChecked) < 86400) {
+            // Within 24h window — just check cached fail count
+            $fcRow     = $db->query(
+                "SELECT `value` FROM settings WHERE `key` = 'license_fail_count'"
+            )->fetch(\PDO::FETCH_ASSOC);
+            $failCount = $fcRow ? (int)$fcRow['value'] : 0;
+            if ($failCount >= 4) {
+                http_response_code(402);
+                echo json_encode(['error' => 'License validation failed. Please contact support@wpfoss.com.']);
+                exit;
+            }
+            return;
+        }
+
+        // Perform live check
+        $ch = curl_init('https://oauth.wpfoss.com/validate-license.php');
+        curl_setopt_array($ch, [
+            \CURLOPT_RETURNTRANSFER => true,
+            \CURLOPT_POST           => true,
+            \CURLOPT_POSTFIELDS     => json_encode([
+                'key'         => $key,
+                'token'       => $token,
+                'fingerprint' => $fingerprint,
+            ]),
+            \CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
+            \CURLOPT_TIMEOUT    => 10,
+        ]);
+        $res     = curl_exec($ch);
+        $curlErr = curl_errno($ch);
+        curl_close($ch);
+
+        $valid = false;
+        if (!$curlErr) {
+            $data  = json_decode($res ?: '{}', true) ?? [];
+            $valid = $data['valid'] ?? false;
+        }
+
+        $now = time();
+
+        if ($valid) {
+            $db->prepare(
+                "INSERT INTO settings (`key`, `value`) VALUES ('license_last_checked', ?)
+                 ON DUPLICATE KEY UPDATE `value` = VALUES(`value`)"
+            )->execute([$now]);
+            $db->prepare(
+                "INSERT INTO settings (`key`, `value`) VALUES ('license_fail_count', '0')
+                 ON DUPLICATE KEY UPDATE `value` = '0'"
+            )->execute([]);
+        } else {
+            $db->prepare(
+                "INSERT INTO settings (`key`, `value`) VALUES ('license_last_checked', ?)
+                 ON DUPLICATE KEY UPDATE `value` = VALUES(`value`)"
+            )->execute([$now]);
+
+            $fcRow     = $db->query(
+                "SELECT `value` FROM settings WHERE `key` = 'license_fail_count'"
+            )->fetch(\PDO::FETCH_ASSOC);
+            $failCount = $fcRow ? (int)$fcRow['value'] + 1 : 1;
+
+            $db->prepare(
+                "INSERT INTO settings (`key`, `value`) VALUES ('license_fail_count', ?)
+                 ON DUPLICATE KEY UPDATE `value` = VALUES(`value`)"
+            )->execute([$failCount]);
+
+            if ($failCount >= 4) {
+                http_response_code(402);
+                echo json_encode(['error' => 'License validation failed. Please contact support@wpfoss.com.']);
+                exit;
+            }
+        }
+    } catch (\Throwable $e) {
+        // DB error during license check — do not block the app
+    }
+})();
 
 // ── Router helpers ────────────────────────────────────────────────────────────
 function routeMatch(string $pattern, string $path, array &$params = []): bool
@@ -331,6 +430,14 @@ if ($method === 'GET' && $path === '/auth/setup-status') {
 
 } elseif ($method === 'GET' && $path === '/feedback') {
     (new FeedbackController())->list();
+
+// ── Legal pages ───────────────────────────────────────────────────────────────
+} elseif ($method === 'GET' && $path === '/eula') {
+    // Remove the JSON content-type set at the top and serve HTML
+    header_remove('Content-Type');
+    header('Content-Type: text/html; charset=UTF-8');
+    include __DIR__ . '/eula.php';
+    exit;
 
 // ── 404 ───────────────────────────────────────────────────────────────────────
 } else {

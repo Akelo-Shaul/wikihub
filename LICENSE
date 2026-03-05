@@ -1,5 +1,5 @@
-WikiHub Source-Available License
-Copyright (c) 2026 WP-FOSS (brian@wpfoss.com)
+WikiHub Proprietary Software License
+Copyright (c) 2026 WP-FOSS Ltd. (brian@wpfoss.com)
 Original Author: Shaul — shaulakelo@gmail.com
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -10,61 +10,71 @@ Original Author: Shaul — shaulakelo@gmail.com
 compiled output, configuration files, templates, documentation, and any
 other materials in this repository or distribution.
 
-"Licensee" means the individual or organisation that installs or uses the
-Software under this Licence.
+"Licensor" means WP-FOSS Ltd., the entity that owns and distributes the
+Software commercially.
 
-"Internal Use" means deployment and use of the Software exclusively for the
-Licensee's own internal organisational purposes, by the Licensee's own
-employees, contractors, or authorised users — and not for the benefit of
-any third party.
+"Licensee" means the individual or organisation that has purchased a valid
+license key and installs or uses the Software under this License.
+
+"License Key" means the unique key and token issued by the Licensor upon
+purchase, required to activate the Software.
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-2. GRANT OF LICENCE
+2. GRANT OF LICENSE
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-Subject to the conditions of this Licence, the copyright holder grants
-the Licensee a free, non-exclusive, non-transferable, worldwide licence to:
+Subject to payment of applicable fees and acceptance of this License,
+the Licensor grants the Licensee a limited, non-exclusive, non-transferable,
+non-sublicensable license to:
 
-  a) Install, deploy, and run the Software on servers owned or controlled
-     by the Licensee, for Internal Use on any number of instances.
+  a) Install and run one (1) instance of the Software on a single server
+     or hosting environment owned or controlled by the Licensee, for the
+     Licensee's own internal organisational purposes.
 
-  b) Read, copy, and modify the source code for the purpose of customising
-     or extending the Software for Internal Use.
+  b) Use the Software solely for the Licensee's internal business purposes,
+     by the Licensee's own employees, contractors, or authorised users.
 
-  c) Create derivative works of the Software, provided those derivative
-     works are used solely for Internal Use and are not distributed.
-
-This Licence is free of charge. There is no purchase required to obtain
-or exercise these rights.
+This license is contingent on the Licensee maintaining an active, valid
+License Key issued by the Licensor. No license is granted absent a valid
+License Key.
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 3. RESTRICTIONS
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-The Licensee may NOT, without prior written permission from the copyright
-holder:
+The Licensee may NOT, without prior written permission from the Licensor:
 
-  a) Distribute, publish, sell, sublicense, rent, lease, or otherwise
-     transfer the Software or any derivative work to any third party,
+  a) Copy, modify, translate, adapt, or create derivative works of the
+     Software or any part thereof.
+
+  b) Decompile, reverse engineer, disassemble, or otherwise attempt to
+     derive the source code of the Software.
+
+  c) Distribute, publish, sell, sublicense, rent, lease, or otherwise
+     transfer the Software or any portion of it to any third party,
      whether in source or compiled form.
 
-  b) Offer the Software or any derivative work as a hosted service, managed
-     service, or software-as-a-service (SaaS) product to third parties.
+  d) Offer the Software as a hosted service, managed service, or
+     software-as-a-service (SaaS) product to third parties.
 
-  c) Use the Software as the basis for a competing product or service.
+  e) Use the Software as the basis for a competing product or service.
 
-  d) Remove or alter any copyright, trademark, or attribution notices
-     contained in the Software.
+  f) Remove or alter any copyright, trademark, or attribution notices
+     contained within the Software.
 
-  e) Use the WikiHub name or associated branding to endorse or promote
-     products derived from the Software without prior written consent.
+  g) Share, publish, or transfer a License Key to any party not
+     authorised by the Licensor.
+
+  h) Use the WikiHub name or associated branding to endorse or promote
+     any product derived from the Software without prior written consent.
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 4. AUTHORSHIP AND ORIGINAL AUTHOR RIGHTS
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 All intellectual property rights in and to the Software vest in and shall
-remain with the Original Author.
+remain with the Original Author (Shaul — shaulakelo@gmail.com), who has
+licensed commercialisation rights exclusively to WP-FOSS Ltd.
 
 In the event of any commercialisation, acquisition, merger, public offering,
 licensing to a third party, or other transaction that generates revenue or
@@ -86,26 +96,60 @@ consideration from the Software, the Original Author retains the right to:
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
 FITNESS FOR A PARTICULAR PURPOSE, AND NON-INFRINGEMENT. IN NO EVENT SHALL
-THE COPYRIGHT HOLDER OR ORIGINAL AUTHOR BE LIABLE FOR ANY CLAIM, DAMAGES,
-OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT, OR OTHERWISE,
-ARISING FROM, OUT OF, OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
-OTHER DEALINGS IN THE SOFTWARE.
+THE LICENSOR OR ORIGINAL AUTHOR BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT, OR OTHERWISE, ARISING
+FROM, OUT OF, OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-6. TERMINATION
+6. LIMITATION OF LIABILITY
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-This Licence is effective until terminated. It terminates automatically
-if the Licensee breaches any of its terms. Upon termination, the Licensee
-must cease all use of the Software and destroy all copies in their possession.
+To the maximum extent permitted by applicable law, the Licensor's total
+cumulative liability to any Licensee shall not exceed the amount paid by
+that Licensee for the Software license in the twelve (12) months preceding
+the claim.
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-7. GOVERNING LAW
+7. TERMINATION
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-This Licence shall be governed by and construed in accordance with the laws
-of Kenya.
+This License is effective until terminated. It terminates automatically
+and without notice if the Licensee breaches any of its terms. Upon
+termination, the Licensee must immediately cease all use of the Software
+and destroy all copies in their possession. Sections 3, 4, 5, 6, and 8
+shall survive termination.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+8. GOVERNING LAW
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+This License shall be governed by and construed in accordance with the
+laws of Kenya. Any disputes shall be subject to the exclusive jurisdiction
+of the courts of Kenya.
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-For permissions beyond the scope of this Licence, contact: brian@wpfoss.com
+For licensing enquiries or permissions beyond the scope of this License:
+  Email:   legal@wpfoss.com
+  Web:     https://wpfoss.com
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ACCEPTANCE
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+By installing or using the Software, the Licensee acknowledges that they
+have read, understood, and agree to be bound by the terms of this License.
+
+Signed on behalf of WP-FOSS Ltd.:
+
+  Name:  Brian Akelo
+  Role:  Director / Authorised Signatory
+  Email: brian@wpfoss.com
+  Date:  1 March 2026
+
+Original Author:
+
+  Name:  Shaul
+  Email: shaulakelo@gmail.com
+  Date:  1 March 2026

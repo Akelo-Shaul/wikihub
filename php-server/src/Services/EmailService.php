@@ -1,5 +1,5 @@
 <?php
-// Copyright (c) 2026 WP-FOSS (bryan@wpfoss.com). WikiHub Source-Available License. See LICENSE in project root.
+// Copyright (c) 2026 WP-FOSS (hello@wpfoss.com). WikiHub Source-Available License. See LICENSE in project root.
 
 namespace App\Services;
 
@@ -498,6 +498,72 @@ HTML;
         $this->mailer->clearAddresses();
         $this->mailer->addAddress($to);
         $this->mailer->Subject = "Your {$appName} Password Has Been Reset";
+        $this->mailer->Body    = $html;
+        $this->mailer->AltBody = $plain;
+
+        $this->mailer->send();
+    }
+
+    public function sendFeedbackNotification(string $fromUsername, string $fromEmail, string $category, string $message): void
+    {
+        $appName  = $_ENV['SMTP_FROM_NAME'] ?? 'WikiHub';
+        $category = ucwords(str_replace('_', ' ', $category));
+        $safeMsg  = nl2br(htmlspecialchars($message, ENT_QUOTES, 'UTF-8'));
+
+        $html = <<<HTML
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>New Feedback</title>
+</head>
+<body style="margin:0;padding:0;background:#f9fafb;font-family:Arial,Helvetica,sans-serif;">
+  <table width="100%" cellpadding="0" cellspacing="0" style="background:#f9fafb;padding:40px 0;">
+    <tr>
+      <td align="center">
+        <table width="100%" cellpadding="0" cellspacing="0"
+               style="max-width:520px;background:#ffffff;border-radius:8px;
+                      padding:48px 40px;box-shadow:0 1px 3px rgba(0,0,0,.08);">
+          <tr>
+            <td>
+              <h1 style="margin:0 0 24px;font-size:22px;font-weight:700;color:#111827;">
+                New {$appName} Feedback
+              </h1>
+              <table width="100%" cellpadding="0" cellspacing="0"
+                     style="background:#f3f4f6;border-radius:6px;padding:16px 20px;margin-bottom:24px;">
+                <tr>
+                  <td style="font-size:13px;color:#6b7280;padding-bottom:6px;">
+                    <strong>From:</strong> {$fromUsername} &lt;{$fromEmail}&gt;
+                  </td>
+                </tr>
+                <tr>
+                  <td style="font-size:13px;color:#6b7280;">
+                    <strong>Category:</strong> {$category}
+                  </td>
+                </tr>
+              </table>
+              <p style="margin:0 0 8px;font-size:13px;font-weight:600;color:#374151;text-transform:uppercase;letter-spacing:.5px;">Message</p>
+              <div style="font-size:15px;color:#111827;line-height:1.7;border-left:3px solid #6d28d9;padding-left:16px;">
+                {$safeMsg}
+              </div>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>
+HTML;
+
+        $plain = "New {$appName} Feedback\n\n"
+            . "From: {$fromUsername} <{$fromEmail}>\n"
+            . "Category: {$category}\n\n"
+            . "Message:\n{$message}";
+
+        $this->mailer->clearAddresses();
+        $this->mailer->addAddress('brian@wpfoss.com');
+        $this->mailer->Subject = "[{$appName} Feedback] {$category} from {$fromUsername}";
         $this->mailer->Body    = $html;
         $this->mailer->AltBody = $plain;
 

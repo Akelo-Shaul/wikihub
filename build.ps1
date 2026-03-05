@@ -75,6 +75,55 @@ if (Test-Path "$root\php-server\database") {
 
 Write-Host "  PHP backend staged"
 
+# ── Step 3.5: Obfuscate PHP code ──────────────────────────────────────────────
+Write-Host "Obfuscating PHP code..."
+
+# Robust PHP Detection
+$phpExe = "php"
+$phpFound = $false
+
+if (Get-Command $phpExe -ErrorAction SilentlyContinue) {
+    $phpFound = $true
+} else {
+    # Try Laragon default paths
+    $laragonPhpDir = "C:\laragon\bin\php"
+    if (Test-Path $laragonPhpDir) {
+        $foundPhp = Get-ChildItem "$laragonPhpDir\*\php.exe" | Select-Object -First 1
+        if ($foundPhp) {
+            $phpExe = $foundPhp.FullName
+            $phpFound = $true
+            Write-Host "  Detected Laragon PHP: $phpExe"
+        }
+    }
+}
+
+$yakproPath = "C:\Tools\yakpro-po\yakpro-po.php"
+if (Test-Path $yakproPath) {
+    if ($phpFound) {
+        # Obfuscate the staged src directory
+        $srcTmp = Join-Path $apiTmp "src"
+        $obfTmp = Join-Path $apiTmp "src_obfuscated"
+        
+        # Run Yakpro-PO (output goes to $obfTmp/yakpro-po/obfuscated)
+        & $phpExe $yakproPath $srcTmp -o $obfTmp | Out-Null
+        
+        if (Test-Path "$obfTmp/yakpro-po/obfuscated") {
+            Remove-Item $srcTmp -Recurse -Force
+            Move-Item "$obfTmp/yakpro-po/obfuscated" $srcTmp
+            Remove-Item $obfTmp -Recurse -Force
+            Write-Host "  Obfuscation complete"
+        } else {
+            Write-Warning "Obfuscation failed or produced no output. Using original source."
+            Remove-Item $obfTmp -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    } else {
+        Write-Warning "PHP executable not found. Skipping obfuscation."
+        Write-Host "  Tip: Add PHP to your PATH or install Laragon in C:\laragon"
+    }
+} else {
+    Write-Warning "Yakpro-PO not found at $yakproPath. Skipping obfuscation."
+}
+
 # ── Step 4: Compress deploy.zip ───────────────────────────────────────────────
 # Use .NET ZipArchive directly so entry paths are stored with forward slashes.
 # Compress-Archive on Windows stores backslashes, which breaks extraction on Linux.
@@ -118,7 +167,10 @@ $relayFiles = @(
     "$root\relay\relay.php",
     "$root\relay\register.php",
     "$root\relay\admin.php",
-    "$root\relay\.htaccess"
+    "$root\relay\.htaccess",
+    "$root\relay\license-admin.php",
+    "$root\relay\license-create.php",
+    "$root\relay\validate-license.php"
 )
 # Verify all relay files exist
 $missing = $relayFiles | Where-Object { -not (Test-Path $_) }

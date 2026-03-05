@@ -1,5 +1,5 @@
 <?php
-// Copyright (c) 2026 WP-FOSS (bryan@wpfoss.com). WikiHub Source-Available License. See LICENSE in project root.
+// Copyright (c) 2026 WP-FOSS (hello@wpfoss.com). WikiHub Source-Available License. See LICENSE in project root.
 
 namespace App\Controllers;
 
@@ -22,7 +22,7 @@ class LinkController
         }
 
         $db   = Database::getConnection();
-        $stmt = $db->prepare('SELECT id, organization_id FROM categories WHERE id = ?');
+        $stmt = $db->prepare('SELECT id, organization_id, title, visibility FROM categories WHERE id = ?');
         $stmt->execute([$categoryId]);
         $cat = $stmt->fetch();
         if (!$cat) {
@@ -37,22 +37,29 @@ class LinkController
         $stmt->execute([$title, $url, $categoryId, $desc ?: null]);
         $newId = (int) $db->lastInsertId();
 
-        // Notify all verified org users about the new link
-        $catTitle = $cat['title'] ?? 'a category';
-        $msg = $user['username'] . ' added link "' . $title . '" to ' . $catTitle;
+        // Notify only users who can see this category
+        $catTitle   = $cat['title']      ?? 'a category';
+        $visibility = $cat['visibility'] ?? 'public';
+        $msg        = $user['username'] . ' added "' . $title . '" to ' . $catTitle;
         try {
-            // Get category title
-            $cStmt = $db->prepare('SELECT title FROM categories WHERE id = ?');
-            $cStmt->execute([$categoryId]);
-            $cRow     = $cStmt->fetch();
-            $catTitle = $cRow['title'] ?? $catTitle;
-            $msg      = $user['username'] . ' added "' . $title . '" to ' . $catTitle;
-
             $db->prepare(
                 "INSERT INTO notifications (user_id, type, message)
-                 SELECT id, 'link_added', ? FROM users
-                 WHERE organization_id = ? AND verified = 1 AND id != ?"
-            )->execute([$msg, $user['organization_id'], (int) $user['id']]);
+                 SELECT DISTINCT u.id, 'link_added', ?
+                 FROM users u
+                 WHERE u.organization_id = ? AND u.verified = 1 AND u.id != ?
+                   AND (
+                       ? = 'public'
+                       OR EXISTS (
+                           SELECT 1 FROM category_role_access cra
+                           JOIN user_roles ur ON ur.role = cra.role_name AND ur.user_id = u.id
+                           WHERE cra.category_id = ?
+                       )
+                       OR EXISTS (
+                           SELECT 1 FROM user_roles ur2
+                           WHERE ur2.user_id = u.id AND ur2.role IN ('ROLE_ADMIN', 'ROLE_OWNER')
+                       )
+                   )"
+            )->execute([$msg, $user['organization_id'], (int) $user['id'], $visibility, $categoryId]);
         } catch (\PDOException $e) { /* notifications table may not exist yet */ }
 
         $stmt = $db->prepare('SELECT * FROM links WHERE id = ?');

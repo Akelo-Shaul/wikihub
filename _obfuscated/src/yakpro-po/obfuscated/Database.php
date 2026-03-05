@@ -1,0 +1,8 @@
+<?php
+/*   __________________________________________________
+    |  Obfuscated by YAK Pro - Php Obfuscator  2.0.17  |
+    |              on 2026-03-05 11:47:00              |
+    |    GitHub: https://github.com/pk-fr/yakpro-po    |
+    |__________________________________________________|
+*/
+ namespace E2ysL; use PDO; use PDOException; class Bn8cS { private static ?PDO $zpuTv = null; public static function CVzc3() : PDO { goto wJuvv; wJuvv: if (!(self::$zpuTv === null)) { goto zpA2s; } goto gQf2C; MWs8X: return self::$zpuTv; goto LHa94; hnadZ: $sAoeF = "\x6d\171\163\x71\154\x3a\150\x6f\163\x74\x3d{$kIL2O}\x3b\160\x6f\x72\164\75{$LJrKD}\73\x64\142\x6e\x61\155\145\75{$GyEPI}\73\143\150\141\x72\x73\x65\164\75\165\164\x66\70\x6d\142\x34"; goto G6hHb; s6UBL: $BsLib = $_ENV["\x44\102\137\x50\x41\x53\x53"] ?? ''; goto hnadZ; vts84: $LJrKD = $_ENV["\104\x42\137\120\x4f\x52\x54"] ?? "\x33\x33\x30\x36"; goto I1o66; I1o66: $GyEPI = $_ENV["\104\102\x5f\116\x41\115\105"] ?? ''; goto ZEFRC; Jz_Et: zpA2s: goto MWs8X; ZEFRC: $tS3CO = $_ENV["\104\x42\x5f\x55\x53\105\x52"] ?? ''; goto s6UBL; G6hHb: try { self::$zpuTv = new PDO($sAoeF, $tS3CO, $BsLib, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC, PDO::ATTR_EMULATE_PREPARES => false]); } catch (PDOException $Da3qJ) { goto XsbfF; k_aGB: exit; goto D_eRj; kjng7: echo json_encode(["\155\x65\163\x73\x61\147\145" => "\104\x61\164\x61\x62\x61\x73\x65\x20\x63\x6f\x6e\156\145\x63\x74\x69\157\156\x20\x66\x61\x69\x6c\145\x64\x3a\40" . $Da3qJ->getMessage()]); goto k_aGB; XsbfF: http_response_code(500); goto kjng7; D_eRj: } goto Jz_Et; gQf2C: $kIL2O = $_ENV["\104\102\x5f\110\117\x53\x54"] ?? "\154\x6f\x63\x61\154\150\x6f\x73\x74"; goto vts84; LHa94: } }

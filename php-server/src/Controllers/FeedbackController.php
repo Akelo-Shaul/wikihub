@@ -1,10 +1,11 @@
 <?php
-// Copyright (c) 2026 WP-FOSS (bryan@wpfoss.com). WikiHub Source-Available License. See LICENSE in project root.
+// Copyright (c) 2026 WP-FOSS (hello@wpfoss.com). WikiHub Source-Available License. See LICENSE in project root.
 
 namespace App\Controllers;
 
 use App\Database;
 use App\Middleware\AuthMiddleware;
+use App\Services\EmailService;
 
 class FeedbackController
 {
@@ -35,6 +36,17 @@ class FeedbackController
             'INSERT INTO feedback (user_id, category, message) VALUES (?, ?, ?)'
         );
         $stmt->execute([$user['id'], $category, $message]);
+
+        try {
+            (new EmailService())->sendFeedbackNotification(
+                $user['username'],
+                $user['email'],
+                $category,
+                $message
+            );
+        } catch (\Exception $e) {
+            // Email failure is non-fatal — feedback is already saved
+        }
 
         jsonResponse(['message' => 'Thank you for your feedback!'], 201);
     }

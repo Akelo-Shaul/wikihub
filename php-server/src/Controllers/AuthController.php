@@ -1,5 +1,5 @@
 <?php
-// Copyright (c) 2026 WP-FOSS (bryan@wpfoss.com). WikiHub Source-Available License. See LICENSE in project root.
+// Copyright (c) 2026 WP-FOSS (hello@wpfoss.com). WikiHub Source-Available License. See LICENSE in project root.
 
 namespace App\Controllers;
 
@@ -91,6 +91,7 @@ class AuthController
             'orgVerified'           => $org ? (bool) ($org['is_verified'] ?? false) : false,
             'driveConnectedEmail'   => $user['drive_connected_email'] ?? null,
             'forcePasswordChange'   => (bool) ($user['force_password_change'] ?? false),
+            'createdAt'             => $user['created_at'] ?? null,
         ]);
     }
 
@@ -308,7 +309,8 @@ class AuthController
             'organizationId'        => $org ? (int) $org['id']  : null,
             'organizationName'      => $org ? $org['name']       : null,
             'orgVerified'           => $org ? (bool) ($org['is_verified'] ?? false) : false,
-            'driveConnectedEmail'   => $user['drive_connected_email'] ?? null
+            'driveConnectedEmail'   => $user['drive_connected_email'] ?? null,
+            'createdAt'             => $user['created_at'] ?? null,
         ]);
     }
 
@@ -384,6 +386,7 @@ class AuthController
             'orgVerified'         => $org ? (bool) ($org['is_verified'] ?? false) : false,
             'driveConnectedEmail' => $user['drive_connected_email'] ?? null,
             'forcePasswordChange' => (bool) ($user['force_password_change'] ?? false),
+            'createdAt'           => $user['created_at'] ?? null,
         ]);
     }
 

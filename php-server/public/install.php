@@ -9,9 +9,12 @@
  * SECURITY: Delete this file immediately if you need to abandon the install.
  */
 
+session_start();
+
 define('ENV_PATH',    __DIR__ . '/.env');
 define('SCHEMA_PATH', dirname(__DIR__) . '/database/schema.sql');
 define('BASE_PATH',   dirname(__DIR__));
+define('RELAY_URL',   'https://oauth.wpfoss.com');
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -70,7 +73,51 @@ if (detectInstalled()) {
     exit;
 }
 
-// ── Process form ──────────────────────────────────────────────────────────────
+// ── Step 0B — License validation (AJAX-style POST) ────────────────────────────
+
+$licenseError = '';
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'validate_license') {
+    $licKey         = trim($_POST['license_key']   ?? '');
+    $licToken       = trim($_POST['license_token'] ?? '');
+    $fingerprint    = md5(($_SERVER['HTTP_HOST'] ?? '') . ($_SERVER['SERVER_ADDR'] ?? ''));
+
+    if (!$licKey || !$licToken) {
+        $licenseError = 'Both License Key and License Token are required.';
+    } else {
+        $ch = curl_init(RELAY_URL . '/validate-license.php');
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_POST           => true,
+            CURLOPT_POSTFIELDS     => json_encode([
+                'key'         => $licKey,
+                'token'       => $licToken,
+                'fingerprint' => $fingerprint,
+            ]),
+            CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
+            CURLOPT_TIMEOUT    => 15,
+        ]);
+        $res    = curl_exec($ch);
+        $curlErr = curl_errno($ch);
+        curl_close($ch);
+
+        if ($curlErr) {
+            $licenseError = 'Could not reach the license server. Please check your internet connection and try again.';
+        } else {
+            $data = json_decode($res ?: '{}', true) ?? [];
+            if ($data['valid'] ?? false) {
+                $_SESSION['license_valid']       = true;
+                $_SESSION['license_key']         = $licKey;
+                $_SESSION['license_token']       = $licToken;
+                $_SESSION['license_fingerprint'] = $fingerprint;
+            } else {
+                $licenseError = $data['detail'] ?? 'License validation failed. Please check your key and token.';
+            }
+        }
+    }
+}
+
+// ── Process install form ───────────────────────────────────────────────────────
 
 $errors   = [];
 $success  = false;
@@ -90,7 +137,13 @@ $post = [
     'owner_password'   => trim($_POST['owner_password']   ?? ''),
 ];
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'install') {
+
+    // Block install if license not validated
+    if (empty($_SESSION['license_valid'])) {
+        $errors[] = 'License must be validated before installing.';
+    }
+
     // Validate
     if (empty($post['db_name']))          $errors[] = 'Database name is required.';
     if (empty($post['db_user']))          $errors[] = 'Database user is required.';
@@ -152,8 +205,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
 
                 // Strip -- line comments BEFORE splitting on ';'
-                // Some comments in schema.sql contain semicolons which would
-                // break explode(';', ...) and corrupt the CREATE TABLE statements.
                 $sql = preg_replace('/--[^\n]*/', '', $sql);
 
                 $pdo->exec('SET FOREIGN_KEY_CHECKS = 0');
@@ -163,14 +214,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     try {
                         $pdo->exec($stmt);
                     } catch (PDOException $e) {
-                        // $e->getCode() returns the SQLSTATE string (e.g. "42S21"),
-                        // not the MySQL integer code. Use errorInfo[1] for that.
                         $mysqlCode = isset($e->errorInfo[1]) ? (int)$e->errorInfo[1] : 0;
-                        // Silently ignore benign "already exists" errors:
-                        //   1050 = table already exists
-                        //   1060 = duplicate column name
-                        //   1061 = duplicate key name
-                        //   1091 = key/column doesn't exist (DROP IF EXISTS on missing item)
                         if (!in_array($mysqlCode, [1050, 1060, 1061, 1091], true)) {
                             throw $e;
                         }
@@ -178,7 +222,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
                 $pdo->exec('SET FOREIGN_KEY_CHECKS = 1');
 
-                // Verify schema ran — at least the core tables must exist
                 $created = (int) $pdo->query(
                     "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE()"
                 )->fetchColumn();
@@ -211,6 +254,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $roleStmt->execute([$userId, 'ROLE_ADMIN']);
             $roleStmt->execute([$userId, 'ROLE_OWNER']);
 
+            // ── Seed default categories ────────────────────────────────────
+            $defaultCategories = [
+                '01. Operations',
+                '02. Clients',
+                '03. Marketing',
+                '04. Finance',
+                '05. HR & Admin',
+                '06. Templates & Assets',
+                '07. Compliance & Legal',
+            ];
+            $catStmt = $pdo->prepare(
+                "INSERT INTO categories (title, organization_id, min_role, visibility) VALUES (?, ?, 'ROLE_USER', 'public')"
+            );
+            $catIds = [];
+            foreach ($defaultCategories as $catTitle) {
+                $catStmt->execute([$catTitle, $orgId]);
+                $catIds[] = (int) $pdo->lastInsertId();
+            }
+            $pdo->prepare("UPDATE users SET dashboard_category_ids = ? WHERE id = ?")
+                ->execute([json_encode($catIds), $userId]);
+
             // ── Write .env ─────────────────────────────────────────────────
             $appEnv = str_contains($post['app_url'], 'localhost') ? 'local' : 'production';
             $env  = "DB_HOST={$post['db_host']}\n";
@@ -235,15 +299,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $env .= "\n";
             $env .= "APP_URL={$post['app_url']}\n";
             $env .= "APP_ENV={$appEnv}\n";
+            $env .= "\n";
+            $env .= "WPFOSS_LICENSE_KEY={$_SESSION['license_key']}\n";
+            $env .= "WPFOSS_LICENSE_TOKEN={$_SESSION['license_token']}\n";
+            $env .= "WPFOSS_LICENSE_FINGERPRINT={$_SESSION['license_fingerprint']}\n";
 
             file_put_contents(ENV_PATH, $env);
 
             $success = true;
+            session_destroy();
             @unlink(__FILE__); // self-delete
 
             // Notify relay of new installation (fire-and-forget, ignore failures)
             if ($post['app_url']) {
-                $ch = curl_init('https://oauth.wpfoss.com/register.php');
+                $ch = curl_init(RELAY_URL . '/register.php');
                 curl_setopt_array($ch, [
                     CURLOPT_RETURNTRANSFER => true,
                     CURLOPT_POST           => true,
@@ -260,6 +329,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
     }
 }
+
+$licenseValid = !empty($_SESSION['license_valid']);
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -288,19 +359,6 @@ input:focus { border-color: #6366f1; box-shadow: 0 0 0 3px rgba(99,102,241,.12);
 .hint { font-size: .75rem; color: #9ca3af; margin-top: .3rem; }
 .cols2 { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; }
 .cols3 { display: grid; grid-template-columns: 2fr 1fr; gap: .75rem; }
-.jwt-wrap { display: flex; gap: .4rem; align-items: center; }
-.jwt-input-wrap { position: relative; flex: 1; }
-.jwt-input-wrap input { width: 100%; font-size: .8rem; font-family: monospace; padding-right: 2.4rem; }
-.copy-btn { position: absolute; right: .5rem; top: 50%; transform: translateY(-50%);
-            background: none; border: none; cursor: pointer; padding: .2rem;
-            color: #9ca3af; opacity: 0; transition: opacity .15s; display: flex; align-items: center; }
-.jwt-input-wrap:hover .copy-btn,
-.copy-btn.copied { opacity: 1; }
-.copy-btn:hover { color: #6366f1; }
-.copy-btn.copied { color: #16a34a; }
-.btn-sm { padding: .45rem .85rem; border: 1px solid #d1d5db; background: #f9fafb;
-          border-radius: 7px; font-size: .8rem; font-weight: 600; cursor: pointer; white-space: nowrap; }
-.btn-sm:hover { background: #f3f4f6; }
 .errors { background: #fef2f2; border: 1px solid #fecaca; border-radius: 8px;
           padding: 1rem; margin-bottom: 1.25rem; }
 .errors p { color: #b91c1c; font-size: .85rem; margin-bottom: .25rem; }
@@ -309,6 +367,7 @@ input:focus { border-color: #6366f1; box-shadow: 0 0 0 3px rgba(99,102,241,.12);
               border: none; border-radius: 10px; font-size: 1rem; font-weight: 700;
               cursor: pointer; margin-top: .5rem; }
 .submit-btn:hover { background: #4f46e5; }
+.submit-btn:disabled { background: #a5b4fc; cursor: not-allowed; }
 .success-card { background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 12px;
                 padding: 2rem; text-align: center; }
 .success-card h2 { color: #166534; font-size: 1.3rem; margin-bottom: .5rem; }
@@ -318,21 +377,23 @@ input:focus { border-color: #6366f1; box-shadow: 0 0 0 3px rgba(99,102,241,.12);
                   text-decoration: none; font-weight: 700; }
 .note { background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 8px;
         padding: .75rem 1rem; font-size: .8rem; color: #1e40af; margin-bottom: 1rem; }
-.card-title-row { display: flex; align-items: center; gap: .6rem; margin-bottom: 1rem; }
-.card-title-row .card-title { margin-bottom: 0; }
-.howto-btn { font-size: .7rem; font-weight: 600; color: #6366f1; background: #eef2ff;
-             border: 1px solid #c7d2fe; border-radius: 5px; padding: .2rem .55rem;
-             cursor: pointer; text-transform: none; letter-spacing: 0; }
-.howto-btn:hover { background: #e0e7ff; }
-.howto-guide { display: none; background: #f8fafc; border: 1px solid #e2e8f0;
-               border-radius: 8px; padding: 1rem 1.1rem; margin-bottom: 1rem; font-size: .8rem; }
-.howto-guide.open { display: block; }
-.howto-guide ol { padding-left: 1.2rem; color: #374151; line-height: 1.9; }
-.howto-guide ol li { margin-bottom: .1rem; }
-.howto-guide code { background: #e2e8f0; border-radius: 3px; padding: .1rem .3rem;
-                    font-size: .78rem; font-family: monospace; color: #1e293b; }
-.howto-guide a { color: #6366f1; }
-.howto-guide .step-note { color: #6b7280; margin-top: .6rem; font-style: italic; }
+/* ── Legal checkboxes ── */
+.check-row { display: flex; align-items: flex-start; gap: .6rem; margin-bottom: .75rem;
+             font-size: .85rem; color: #374151; }
+.check-row:last-child { margin-bottom: 0; }
+.check-row input[type=checkbox] { width: 1rem; height: 1rem; flex-shrink: 0;
+                                   margin-top: .15rem; accent-color: #6366f1; }
+.check-row a { color: #6366f1; }
+/* ── License validation ── */
+.license-error { background: #fef2f2; border: 1px solid #fecaca; border-radius: 8px;
+                 padding: .75rem 1rem; font-size: .82rem; color: #b91c1c; margin-top: .75rem; }
+.license-ok { background: #f0fdf4; border: 1px solid #86efac; border-radius: 8px;
+              padding: .75rem 1rem; font-size: .82rem; color: #166534; display: flex;
+              align-items: center; gap: .5rem; }
+.step-badge { display: inline-block; background: #e0e7ff; color: #4338ca;
+              font-size: .65rem; font-weight: 800; text-transform: uppercase;
+              letter-spacing: .08em; padding: .15rem .5rem; border-radius: 4px;
+              margin-right: .4rem; }
 </style>
 </head>
 <body>
@@ -348,7 +409,78 @@ input:focus { border-color: #6366f1; box-shadow: 0 0 0 3px rgba(99,102,241,.12);
     <a href="<?= h($post['app_url']) ?>">Open WikiHub &rarr;</a>
   </div>
 
+<?php elseif (!$licenseValid): ?>
+
+  <!-- ══ Step 0A — Legal Agreements ════════════════════════════════════════ -->
+  <div class="card" id="legal-card">
+    <div class="card-title"><span class="step-badge">Step 1 of 3</span> Legal Agreements</div>
+    <div class="check-row">
+      <input type="checkbox" id="agree-tos" onchange="updateLicenseBtn()">
+      <label for="agree-tos" style="margin:0">
+        I agree to the <a href="<?= h(rtrim(((!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http') . '://' . ($_SERVER['HTTP_HOST'] ?? ''), '/')) ?>/terms" target="_blank">Terms of Service</a>
+      </label>
+    </div>
+    <div class="check-row">
+      <input type="checkbox" id="agree-pp" onchange="updateLicenseBtn()">
+      <label for="agree-pp" style="margin:0">
+        I agree to the <a href="<?= h(rtrim(((!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http') . '://' . ($_SERVER['HTTP_HOST'] ?? ''), '/')) ?>/privacy" target="_blank">Privacy Policy</a>
+      </label>
+    </div>
+    <div class="check-row">
+      <input type="checkbox" id="agree-lic" onchange="updateLicenseBtn()">
+      <label for="agree-lic" style="margin:0">
+        I agree to the <a href="<?= h(rtrim(((!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http') . '://' . ($_SERVER['HTTP_HOST'] ?? ''), '/')) ?>/eula" target="_blank">WikiHub End User License Agreement</a>
+      </label>
+    </div>
+  </div>
+
+  <!-- ══ Step 0B — License Validation ══════════════════════════════════════ -->
+  <div class="card" id="license-card" style="opacity:.45;pointer-events:none">
+    <div class="card-title"><span class="step-badge">Step 2 of 3</span> License Key</div>
+    <p class="hint" style="margin-bottom:.75rem;font-size:.82rem;color:#374151">
+      Enter the License Key and License Token emailed to you after purchase.
+    </p>
+    <form method="post" id="license-form">
+      <input type="hidden" name="action" value="validate_license">
+      <div class="row">
+        <label>License Key</label>
+        <input type="text" name="license_key" placeholder="XXXXXX-XXXXXX-XXXXXX-XXXXXX-XXXXXX-XXXXXX"
+               autocomplete="off" spellcheck="false"
+               value="<?= h($_POST['license_key'] ?? '') ?>">
+      </div>
+      <div class="row">
+        <label>License Token</label>
+        <input type="text" name="license_token" placeholder="key/..."
+               autocomplete="off" spellcheck="false"
+               value="<?= h($_POST['license_token'] ?? '') ?>">
+        <p class="hint">The token is a long string starting with <code>key/</code></p>
+      </div>
+      <?php if ($licenseError): ?>
+      <div class="license-error"><?= h($licenseError) ?></div>
+      <?php endif; ?>
+      <button type="submit" class="submit-btn" id="validate-btn" disabled>Validate License</button>
+    </form>
+  </div>
+
+  <script>
+  function updateLicenseBtn() {
+    const allChecked = ['agree-tos','agree-pp','agree-lic'].every(id => document.getElementById(id).checked);
+    const card = document.getElementById('license-card');
+    const btn  = document.getElementById('validate-btn');
+    card.style.opacity      = allChecked ? '1'    : '.45';
+    card.style.pointerEvents = allChecked ? 'auto' : 'none';
+    btn.disabled = !allChecked;
+  }
+  // If coming back after a validation error, keep checkboxes checked
+  <?php if ($licenseError): ?>
+  ['agree-tos','agree-pp','agree-lic'].forEach(id => { document.getElementById(id).checked = true; });
+  updateLicenseBtn();
+  <?php endif; ?>
+  </script>
+
 <?php else: ?>
+
+  <!-- ══ Step 3 — Setup ════════════════════════════════════════════════════ -->
 
   <?php if ($errors): ?>
     <div class="errors">
@@ -358,14 +490,22 @@ input:focus { border-color: #6366f1; box-shadow: 0 0 0 3px rgba(99,102,241,.12);
     </div>
   <?php endif; ?>
 
+  <div class="license-ok">
+    <span>&#10003;</span>
+    <span>License validated &mdash; complete setup below.</span>
+  </div>
+  <br>
+
   <div class="note">
-    Email is pre-configured 
+    Email is pre-configured
   </div>
 
   <form method="post">
+    <input type="hidden" name="action" value="install">
 
     <!-- ── Database ─────────────────────────────────────────────────────── -->
     <div class="card">
+      <div class="card-title"><span class="step-badge">Step 3 of 3</span> Setup</div>
       <div class="card-title">Database</div>
       <div class="cols3 row">
         <div>
@@ -435,7 +575,6 @@ input:focus { border-color: #6366f1; box-shadow: 0 0 0 3px rgba(99,102,241,.12);
 
 <?php endif; ?>
 </div>
-
 
 </body>
 </html>
