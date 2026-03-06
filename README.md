@@ -814,7 +814,7 @@ SystemController::applyUpdate()  (downloads and applies on customer request)
 | Version | Date | Description |
 |---|---|---|
 | v1.0.0 | 2026-01-01 | Initial WikiHub release — DMS, Google Drive sync, roles, 2FA, single-org, licensing, web installer |
-| v1.1.0 | 2026-03-06 | Auto-update system, category auto-numbering, rollout channels, machine management, AJAX email search |
+| v1.1.0 | 2026-03-06 | Auto-update system, category auto-numbering, rollout channels, machine management, AJAX email search, relay admin navigation |
 
 ---
 

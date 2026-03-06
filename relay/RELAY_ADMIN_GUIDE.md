@@ -3,6 +3,9 @@
 All relay admin pages live at `https://oauth.wpfoss.com/` and are protected by
 Basic Auth (the same username + password for all of them).
 
+Each page has a **navigation bar in the top-right** of the header. Click any link to jump
+between pages without retyping the URL. The active page is highlighted in solid indigo.
+
 ---
 
 ## Pages at a Glance
@@ -123,13 +126,22 @@ Shows a warning if the default is already at the latest version.
 
 ## admin.php
 
-Manages the Google OAuth credentials used for Google Sign-In and Drive integration.
+Manages which WikiHub domains are authorized to use the shared Google OAuth credentials.
 
-- View current configured Client ID
-- Update the Client ID
-- Remove Google OAuth configuration
+When a customer installs WikiHub, their domain is automatically registered via `register.php`.
+That domain must then be added to **Authorized JavaScript Origins** in Google Cloud Console
+before Google Sign-In and Drive authentication will work for that install.
 
-This page is used during initial setup and when rotating Google credentials.
+**Workflow:**
+
+1. A customer installs WikiHub at `https://wiki.theirdomain.com`
+2. Their domain appears as **Pending** in the admin table
+3. Go to [Google Cloud Console → Credentials](https://console.cloud.google.com/apis/credentials), edit the relay OAuth client
+4. Add `https://wiki.theirdomain.com` under **Authorized JavaScript Origins**
+5. Click Save (propagates within 5 minutes)
+6. Return to `admin.php` → click **Mark Approved** on that domain row
+
+The **Approved** / **Pending** column tracks which domains have been processed so nothing gets missed.
 
 ---
 

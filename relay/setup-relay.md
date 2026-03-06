@@ -61,13 +61,10 @@ own `client_secret` — they route token exchanges through this relay.
    - **Copy both immediately** — the Client Secret is only shown once and cannot be viewed again.
    - Save them somewhere safe (password manager recommended).
 
-The credentials currently baked into `relay.php` are:
-```
-Client ID:     579306323990-q3s5klr7tqenr4r9s1k4mu7b6j5amot2.apps.googleusercontent.com
-Client Secret: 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
-```
-If you ever rotate these, update the `CLIENT_ID` and `CLIENT_SECRET` constants in `relay.php`
-and re-upload it.
+The credentials currently baked into `relay.php` are your Google OAuth Client ID and Client Secret.
+They are stored as PHP `define()` constants (`CLIENT_ID` and `CLIENT_SECRET`) at the top of `relay.php`.
+
+If you ever rotate these, update both constants in `relay.php` and re-upload it.
 
 > **Important — inactive client auto-deletion:** Google automatically deletes OAuth clients
 > that have had no token exchanges for **6 months** (policy since June 2025).
@@ -138,17 +135,47 @@ php -r "echo 'bryan:' . password_hash('YourPasswordHere', PASSWORD_BCRYPT) . PHP
 Upload the following files from the `relay/` folder to the document root of `oauth.wpfoss.com`
 via **Hostinger File Manager** or **FTP**:
 
-| Local file      | Upload to (document root)  | Notes                                           |
-|-----------------|---------------------------|-------------------------------------------------|
-| `relay.php`     | `relay.php`               | Credentials already baked in                   |
-| `register.php`  | `register.php`            | Auto-creates `domains.json` above public_html   |
-| `admin.php`     | `admin.php`               | Reads `.htpasswd` directly for auth             |
-| `.htaccess`     | `.htaccess`               | CORS headers only — no path config needed       |
-| `.htpasswd`     | `.htpasswd`               | Generated in Section 3                          |
+The easiest method is to run `build.ps1` from the project root — it produces `deploy-relay.zip`
+which you extract directly into `public_html/` via Hostinger File Manager.
+
+| Local file                | Purpose                                                   | Access     |
+|---------------------------|-----------------------------------------------------------|------------|
+| `relay.php`               | Google OAuth token exchange proxy                         | Public     |
+| `register.php`            | Logs new WikiHub installs                                 | Public     |
+| `validate-license.php`    | Validates license key + token + fingerprint via Keygen    | Public     |
+| `version.php`             | Returns version info per rollout channel                  | Public     |
+| `license-create.php`      | Creates Keygen licenses and per-license tokens            | Basic Auth |
+| `license-admin.php`       | Issue / suspend / reactivate / revoke licenses            | Basic Auth |
+| `rollout-admin.php`       | Manage release channels and early access list             | Basic Auth |
+| `admin.php`               | Manage Google OAuth authorized domains                    | Basic Auth |
+| `.htaccess`               | Blocks JSON data files from HTTP                          | —          |
+| `.htpasswd`               | Admin credentials (never in git or ZIP — create manually) | —          |
+
+**Create `rollout.json` manually on first deploy** via File Manager → New File in `public_html/`:
+```json
+{"channels":{"default":"1.0.0","early_access":"1.0.0"},"early_access_keys":[]}
+```
 
 **Do NOT upload:**
-- `setup-relay.md` — documentation only
-- `domains.json` — auto-created one level above `public_html/` (not in web root)
+- `setup-relay.md` / `RELAY_ADMIN_GUIDE.md` — documentation only
+- `rollout.json` — create manually (above)
+- `domains.json` — auto-created by `register.php`
+- `version-cache.json` — auto-created by `version.php`
+
+---
+
+## Section 5 — Admin Pages Overview
+
+All three admin pages share the same Basic Auth credentials from `.htpasswd` and have a
+**navigation bar** in the top-right so you can switch between them without retyping the URL.
+
+| Page | URL | Purpose |
+|---|---|---|
+| License Admin | `https://oauth.wpfoss.com/license-admin.php` | Issue, suspend, revoke licenses. Manage machines. |
+| Rollout Admin | `https://oauth.wpfoss.com/rollout-admin.php` | Set version channels. Add/remove early access keys. Roll out to everyone. |
+| Google Admin  | `https://oauth.wpfoss.com/admin.php` | View and approve WikiHub domain registrations for Google OAuth. |
+
+See `RELAY_ADMIN_GUIDE.md` for detailed usage of each page.
 
 ---
 
@@ -202,8 +229,13 @@ calls `register.php`, which:
 
 | Task | When | How |
 |------|------|-----|
-| Rotate client secret | If compromised | Create new secret in Google Console, update `relay.php`, re-upload |
+| Rotate Google client secret | If compromised | Create new secret in Google Console, update `relay.php`, re-upload |
 | Reset admin password | If forgotten | Delete `.htpasswd` from server, generate new one, re-upload |
-| Keep OAuth client alive | Every 6 months | Google auto-deletes clients with no activity — ensure one install stays active |
+| Keep OAuth client alive | Every 6 months | Google auto-deletes OAuth clients with no activity — ensure one install stays active |
 | Add new domains | Each new install | See Section 7 |
 | View all registered installs | Anytime | Visit `https://oauth.wpfoss.com/admin.php` |
+| Issue a new license | Per new customer | Visit `https://oauth.wpfoss.com/license-admin.php` → Issue New License |
+| Revoke a license | If customer cancels | `license-admin.php` → find license → Revoke |
+| Migrate a customer to new server | Customer server change | `license-admin.php` → Deactivate old machine → Send Migration Email |
+| Roll out a new version | After publishing a release tag | `rollout-admin.php` → Set Early Access → wait → Roll Out to Everyone |
+| Update relay files | When relay code changes | Run `build.ps1`, extract `deploy-relay.zip` to `public_html/` — `.htpasswd` and `rollout.json` are preserved (not in ZIP) |

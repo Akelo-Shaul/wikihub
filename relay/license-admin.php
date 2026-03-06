@@ -339,13 +339,19 @@ if (!empty($_SESSION['issued_key'])) {
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>WikiHub License Admin</title>
+  <title>WikiHub — License Admin</title>
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
     body { font-family: system-ui, -apple-system, sans-serif; background: #f3f4f6;
            min-height: 100vh; padding: 2rem 1rem; }
     .wrap { max-width: 900px; margin: 0 auto; }
-    h1 { font-size: 1.5rem; font-weight: 800; color: #111; margin-bottom: 1.5rem; }
+    h1 { font-size: 1.5rem; font-weight: 800; color: #111; }
+    .page-header { display:flex; justify-content:space-between; align-items:center; margin-bottom:1.5rem; flex-wrap:wrap; gap:.75rem; }
+    .nav { display:flex; gap:.5rem; flex-wrap:wrap; }
+    .nav a { font-size:.82rem; color:#6366f1; text-decoration:none; padding:.3rem .75rem;
+             border:1px solid #c7d2fe; border-radius:6px; background:#eef2ff; }
+    .nav a:hover { background:#e0e7ff; }
+    .nav a.active { background:#6366f1; color:#fff; border-color:#6366f1; pointer-events:none; }
     h2 { font-size: .85rem; font-weight: 700; color: #6b7280; text-transform: uppercase;
          letter-spacing: .06em; margin: 1.5rem 0 .75rem; }
     .card { background: #fff; border: 1px solid #e5e7eb; border-radius: 10px;
@@ -404,7 +410,14 @@ if (!empty($_SESSION['issued_key'])) {
 </head>
 <body>
 <div class="wrap">
-  <h1>WikiHub License Admin</h1>
+  <div class="page-header">
+    <h1>WikiHub — License Admin</h1>
+    <nav class="nav">
+      <a href="license-admin.php" class="active">Licenses</a>
+      <a href="rollout-admin.php">Rollout</a>
+      <a href="admin.php">Google Admin</a>
+    </nav>
+  </div>
 
   <?php if ($flashMsg): ?>
   <div class="flash <?= $flashType === 'success' ? 'success' : 'error' ?>">

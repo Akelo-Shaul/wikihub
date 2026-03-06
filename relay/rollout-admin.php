@@ -76,6 +76,7 @@ function getLatestGitHubRelease(): ?string
     $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
     curl_close($ch);
 
+    if ($code === 404) return 'NONE';   // repo exists but no releases published yet
     if ($code !== 200 || !$res) return null;
 
     $release = json_decode($res, true) ?? [];
@@ -234,12 +235,14 @@ $emailMap      = !empty($earlyKeys) ? buildEmailMap() : [];
 body { font-family: system-ui, -apple-system, sans-serif; background: #f3f4f6;
        min-height: 100vh; padding: 2rem 1rem; color: #111; }
 .wrap { max-width: 760px; margin: 0 auto; }
-h1 { font-size: 1.4rem; font-weight: 800; margin-bottom: .2rem; }
+h1 { font-size: 1.4rem; font-weight: 800; }
 .sub { color: #6b7280; font-size: .85rem; margin-bottom: 1.5rem; }
-.nav { display: flex; gap: .75rem; margin-bottom: 2rem; flex-wrap: wrap; }
-.nav a { font-size: .82rem; color: #6366f1; text-decoration: none; padding: .3rem .7rem;
-         border: 1px solid #c7d2fe; border-radius: 6px; background: #eef2ff; }
-.nav a:hover { background: #e0e7ff; }
+.page-header { display:flex; justify-content:space-between; align-items:center; margin-bottom:.2rem; flex-wrap:wrap; gap:.75rem; }
+.nav { display:flex; gap:.5rem; flex-wrap:wrap; }
+.nav a { font-size:.82rem; color:#6366f1; text-decoration:none; padding:.3rem .75rem;
+         border:1px solid #c7d2fe; border-radius:6px; background:#eef2ff; }
+.nav a:hover { background:#e0e7ff; }
+.nav a.active { background:#6366f1; color:#fff; border-color:#6366f1; pointer-events:none; }
 .card { background: #fff; border: 1px solid #e5e7eb; border-radius: 12px;
         padding: 1.5rem; margin-bottom: 1.5rem; }
 .card h2 { font-size: 1rem; font-weight: 700; margin-bottom: 1rem; }
@@ -286,13 +289,15 @@ input[type=text]:focus { border-color: #6366f1; box-shadow: 0 0 0 2px #e0e7ff; }
 </head>
 <body>
 <div class="wrap">
-  <h1>WikiHub — Rollout Admin</h1>
-  <p class="sub">Manage which version each install receives on its next update check.</p>
-
-  <div class="nav">
-    <a href="license-admin.php">&larr; Licenses</a>
-    <a href="admin.php">Google Admin</a>
+  <div class="page-header">
+    <h1>WikiHub — Rollout Admin</h1>
+    <nav class="nav">
+      <a href="license-admin.php">Licenses</a>
+      <a href="rollout-admin.php" class="active">Rollout</a>
+      <a href="admin.php">Google Admin</a>
+    </nav>
   </div>
+  <p class="sub">Manage which version each install receives on its next update check.</p>
 
   <?php if ($flash): ?>
   <div class="flash-<?= h($flash['type']) ?>"><?= h($flash['msg']) ?></div>
@@ -395,7 +400,8 @@ input[type=text]:focus { border-color: #6366f1; box-shadow: 0 0 0 2px #e0e7ff; }
                  placeholder="customer@example.com" style="width:260px">
         </div>
         <button type="button" class="btn btn-primary" onclick="searchByEmail()">Search</button>
-        <a href="#" id="srch-clear" style="font-size:.8rem;color:#6b7280;align-self:center;display:none"
+        <a href="#" id="srch-clear"
+           style="font-size:.8rem;color:#6b7280;align-self:flex-end;padding:.45rem 0;line-height:1;display:none"
            onclick="clearSearch();return false">Clear</a>
       </div>
       <div id="srch-results"></div>
@@ -423,7 +429,7 @@ input[type=text]:focus { border-color: #6366f1; box-shadow: 0 0 0 2px #e0e7ff; }
   <div class="card">
     <h2>Roll Out to Everyone</h2>
     <div class="rollout-box">
-      <?php if ($latestRelease): ?>
+      <?php if ($latestRelease && $latestRelease !== 'NONE'): ?>
       <p>This will set the <strong>default channel</strong> to
          <span class="latest">v<?= h($latestRelease) ?></span> —
          the latest release on GitHub. All installs will receive the update
@@ -436,6 +442,16 @@ input[type=text]:focus { border-color: #6366f1; box-shadow: 0 0 0 2px #e0e7ff; }
         <button type="submit" class="btn btn-success">Roll Out v<?= h($latestRelease) ?> to Everyone</button>
       </form>
       <?php endif; ?>
+      <?php elseif ($latestRelease === 'NONE'): ?>
+      <p style="color:#92400e">No releases have been published yet on <strong>wikihub-releases</strong>.<br>
+         Push a version tag from the source repo to create the first release:</p>
+      <pre style="background:#fef3c7;border:1px solid #fde68a;border-radius:6px;padding:.75rem 1rem;
+                  font-size:.82rem;margin-top:.6rem;color:#78350f;overflow-x:auto">git tag v1.0.0
+git push --tags</pre>
+      <p style="font-size:.78rem;color:#92400e;margin-top:.5rem">
+        GitHub Actions will build and publish the release automatically.
+        This section will show the rollout button once the first release exists.
+      </p>
       <?php else: ?>
       <p style="color:#9a3412">Could not fetch latest release from GitHub. Check your connection.</p>
       <?php endif; ?>
