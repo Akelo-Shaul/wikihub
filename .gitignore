@@ -31,8 +31,9 @@ desktop.ini
 *.suo
 *.user
 
-# ── Setup / Secrets documentation ────────────────────────────
-SMTP_SETUP.md
+# ── Markdown documentation (keep only README.md) ─────────────
+*.md
+!README.md
 
 # ── SQL files ─────────────────────────────────────────────────
 *.sql
