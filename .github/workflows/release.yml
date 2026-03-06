@@ -15,6 +15,8 @@ jobs:
       # ── Checkout source ────────────────────────────────────────────────────
       - name: Checkout source
         uses: actions/checkout@v4
+        with:
+          submodules: true
 
       # ── Extract version from tag ───────────────────────────────────────────
       - name: Set version
