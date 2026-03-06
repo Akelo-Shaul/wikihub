@@ -4,6 +4,13 @@
 # ── admin.php auth is handled by PHP (reads .htpasswd directly) ──────────────
 # No Apache AuthUserFile config needed — PHP verifies credentials itself.
 # domains.json is stored above public_html — unreachable via HTTP by design.
+# rollout.json and version-cache.json are stored in public_html but blocked below.
+
+# ── Block direct HTTP access to data files ────────────────────────────────────
+<FilesMatch "^(rollout|version-cache|domains)\.json$">
+  Order allow,deny
+  Deny from all
+</FilesMatch>
 
 # ── CORS headers for relay and register (server-to-server calls) ──────────────
 <IfModule mod_headers.c>

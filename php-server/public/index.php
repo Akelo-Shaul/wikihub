@@ -18,6 +18,7 @@ use App\Controllers\UserController;
 use App\Controllers\NotificationsController;
 use App\Controllers\AnnouncementsController;
 use App\Controllers\RolesController;
+use App\Controllers\SystemController;
 
 // ── CORS ─────────────────────────────────────────────────────────────────────
 $allowedOrigin = $_ENV['CORS_ORIGIN'] ?? 'http://localhost:3000';
@@ -423,6 +424,13 @@ if ($method === 'GET' && $path === '/auth/setup-status') {
 
 } elseif ($method === 'POST' && routeMatch('/announcements/{id}/dismiss', $path, $params)) {
     (new AnnouncementsController())->dismiss((int) $params['id']);
+
+// ── System / update routes ────────────────────────────────────────────────────
+} elseif ($method === 'GET' && $path === '/system/version') {
+    (new SystemController())->versionInfo();
+
+} elseif ($method === 'POST' && $path === '/system/update') {
+    (new SystemController())->applyUpdate();
 
 // ── Feedback routes ───────────────────────────────────────────────────────────
 } elseif ($method === 'POST' && $path === '/feedback') {

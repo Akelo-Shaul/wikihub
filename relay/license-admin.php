@@ -269,6 +269,50 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         header('Location: license-admin.php' . ($flash ? '?flash=' . urlencode($flash) : ''));
         exit;
     }
+
+    if ($action === 'deactivate_machine') {
+        $machineId = $_POST['machine_id'] ?? '';
+        if ($machineId) {
+            $result = keygenRequest('DELETE', $accountUrl . '/machines/' . urlencode($machineId));
+            if ($result['code'] === 200 || $result['code'] === 204) {
+                $flash = 'success:Machine deactivated. Customer can now re-register on a new server.';
+            } else {
+                $detail = $result['body']['errors'][0]['detail'] ?? 'Failed to deactivate machine';
+                $flash  = 'error:' . htmlspecialchars($detail, ENT_QUOTES);
+            }
+        }
+        header('Location: license-admin.php' . ($flash ? '?flash=' . urlencode($flash) : ''));
+        exit;
+    }
+
+    if ($action === 'send_reregister') {
+        $licEmail  = trim($_POST['license_email'] ?? '');
+        $licKey    = trim($_POST['license_key']   ?? '');
+        if ($licEmail && $licKey) {
+            $reregisterUrl = 'https://github.com/Akelo-Shaul/wikihub-releases/releases/latest/download/reregister.php';
+            $html = "<div style=\"font-family:sans-serif;max-width:600px;margin:0 auto;line-height:1.6;color:#333\">
+                       <p>Hi,</p>
+                       <p>You've requested to move your WikiHub installation to a new server.</p>
+                       <p><strong>Steps to re-register your license:</strong></p>
+                       <ol style=\"margin:0 0 16px;padding-left:20px\">
+                         <li>Download <a href=\"{$reregisterUrl}\">reregister.php</a> from the link below.</li>
+                         <li>Upload it to the <code>php-server/public/</code> folder on your <strong>new server</strong>.</li>
+                         <li>Open <code>https://your-new-domain.com/reregister.php</code> in your browser.</li>
+                         <li>Click <strong>Re-Register License to This Server</strong>.</li>
+                         <li>The script validates, updates your <code>.env</code>, and self-deletes.</li>
+                       </ol>
+                       <p><a href=\"{$reregisterUrl}\" style=\"background:#4f46e5;color:#fff;padding:10px 20px;border-radius:6px;text-decoration:none;font-weight:700\">Download reregister.php</a></p>
+                       <p style=\"font-size:.85rem;color:#6b7280;margin-top:16px\">Your license key: <code>{$licKey}</code></p>
+                     </div>";
+            $plain = "WikiHub Server Migration\n\nDownload reregister.php here:\n{$reregisterUrl}\n\nUpload it to php-server/public/ on your new server and open it in your browser. The script will re-bind your license and self-delete.\n\nYour license key: {$licKey}";
+            $res   = sendLicenseEmail($licEmail, 'WikiHub — Migrate to New Server', $html, $plain);
+            $flash = $res === true
+                ? 'success:Re-registration instructions sent to ' . htmlspecialchars($licEmail, ENT_QUOTES) . '.'
+                : 'error:Email failed: ' . htmlspecialchars($res, ENT_QUOTES);
+        }
+        header('Location: license-admin.php' . ($flash ? '?flash=' . urlencode($flash) : ''));
+        exit;
+    }
 }
 
 // ── Fetch all licenses from Keygen ─────────────────────────────────────────────
@@ -482,6 +526,100 @@ if (!empty($_SESSION['issued_key'])) {
       <tr><td colspan="5" class="empty">No licenses issued yet.</td></tr>
     <?php endif; ?>
   </table>
+
+  <!-- ── Manage Machines ──────────────────────────────────────────────────── -->
+  <h2>Manage Machines</h2>
+  <p style="font-size:.82rem;color:#6b7280;margin-bottom:.75rem">
+    Deactivate a machine to allow the customer to re-register on a new server.
+    After deactivating, send them the re-registration email.
+  </p>
+  <?php
+    // Load machines for all licenses in one request (100 limit)
+    $machResult = keygenRequest('GET', $accountUrl . '/machines?limit=100');
+    $machines   = $machResult['body']['data'] ?? [];
+
+    // Index machines by license ID
+    $machinesByLicense = [];
+    foreach ($machines as $m) {
+        $licRef = $m['relationships']['license']['data']['id'] ?? null;
+        if ($licRef) $machinesByLicense[$licRef][] = $m;
+    }
+
+    // Build license lookup for email/key
+    $licenseById = [];
+    foreach ($licenses as $lic) {
+        $licenseById[$lic['id']] = $lic;
+    }
+  ?>
+  <?php foreach ($licenses as $lic): ?>
+    <?php
+      $licId   = $lic['id'] ?? '';
+      $attrs   = $lic['attributes'] ?? [];
+      $meta    = $attrs['metadata'] ?? [];
+      $email   = $meta['email'] ?? '';
+      $key     = $attrs['key']   ?? '';
+      $status  = $attrs['status'] ?? 'unknown';
+      $licMachines = $machinesByLicense[$licId] ?? [];
+      if (empty($licMachines)) continue;
+    ?>
+    <div class="card" style="margin-bottom:.75rem">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:.75rem">
+        <div>
+          <span class="key-mono" style="font-size:.82rem"><?= htmlspecialchars(substr($key, 0, 19) . '…', ENT_QUOTES) ?></span>
+          <?php if ($email): ?>
+            <span style="color:#6b7280;font-size:.78rem;margin-left:.5rem"><?= htmlspecialchars($email, ENT_QUOTES) ?></span>
+          <?php endif; ?>
+        </div>
+        <?php if ($email && $key): ?>
+        <form method="post" style="margin:0">
+          <input type="hidden" name="action"        value="send_reregister">
+          <input type="hidden" name="license_email" value="<?= htmlspecialchars($email, ENT_QUOTES) ?>">
+          <input type="hidden" name="license_key"   value="<?= htmlspecialchars($key,   ENT_QUOTES) ?>">
+          <button type="submit" class="btn-primary btn-sm"
+                  onclick="return confirm('Send server migration instructions to <?= htmlspecialchars($email, ENT_QUOTES) ?>?')">
+            Send Migration Email
+          </button>
+        </form>
+        <?php endif; ?>
+      </div>
+
+      <table style="font-size:.8rem">
+        <tr>
+          <th>Fingerprint</th>
+          <th>Hostname</th>
+          <th>Activated</th>
+          <th>Action</th>
+        </tr>
+        <?php foreach ($licMachines as $m): ?>
+          <?php
+            $mAttrs  = $m['attributes'] ?? [];
+            $mId     = $m['id'] ?? '';
+            $mFprint = $mAttrs['fingerprint'] ?? '—';
+            $mHost   = $mAttrs['hostname']    ?? $mAttrs['name'] ?? '—';
+            $mDate   = substr($mAttrs['created'] ?? '', 0, 10);
+          ?>
+          <tr>
+            <td><code><?= htmlspecialchars($mFprint, ENT_QUOTES) ?></code></td>
+            <td><?= htmlspecialchars($mHost, ENT_QUOTES) ?></td>
+            <td><?= htmlspecialchars($mDate, ENT_QUOTES) ?></td>
+            <td>
+              <form method="post" style="margin:0"
+                    onsubmit="return confirm('Deactivate this machine? The customer will need to re-register.')">
+                <input type="hidden" name="action"     value="deactivate_machine">
+                <input type="hidden" name="machine_id" value="<?= htmlspecialchars($mId, ENT_QUOTES) ?>">
+                <button type="submit" class="btn-danger btn-sm">Deactivate</button>
+              </form>
+            </td>
+          </tr>
+        <?php endforeach; ?>
+      </table>
+    </div>
+  <?php endforeach; ?>
+
+  <?php if (empty($machines)): ?>
+  <p style="color:#9ca3af;font-style:italic;font-size:.82rem">No activated machines yet.</p>
+  <?php endif; ?>
+
 </div>
 
 <script>

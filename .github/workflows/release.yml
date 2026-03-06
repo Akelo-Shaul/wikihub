@@ -1,0 +1,115 @@
+name: Build & Publish Release
+
+# Triggered by a version tag: git tag v1.1.0 && git push --tags
+on:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  release:
+    name: Build and publish to wikihub-releases
+    runs-on: ubuntu-latest
+
+    steps:
+      # ── Checkout source ────────────────────────────────────────────────────
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      # ── Extract version from tag ───────────────────────────────────────────
+      - name: Set version
+        id: version
+        run: echo "VERSION=${GITHUB_REF_NAME#v}" >> $GITHUB_OUTPUT
+
+      # ── Build PHP server zip ───────────────────────────────────────────────
+      - name: Build php-server.zip
+        run: |
+          cd php-server
+          # Install composer dependencies (production only)
+          composer install --no-dev --optimize-autoloader --no-interaction
+          # Zip the php-server directory, excluding dev files
+          zip -r ../php-server.zip . \
+            --exclude "*.git*" \
+            --exclude ".env" \
+            --exclude "public/.htaccess" \
+            --exclude "public/install.php" \
+            --exclude "tests/*"
+          cd ..
+
+      # ── Build React frontend zip ───────────────────────────────────────────
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: document-management/package-lock.json
+
+      - name: Install React dependencies
+        working-directory: document-management
+        run: npm ci
+
+      - name: Build React app
+        working-directory: document-management
+        env:
+          REACT_APP_API_URL: ''
+          CI: false
+        run: npm run build
+
+      - name: Package react-build.zip
+        run: |
+          cd document-management/build
+          zip -r ../../react-build.zip .
+          cd ../..
+
+      # ── Bundle migrations SQL ──────────────────────────────────────────────
+      - name: Bundle migrations.sql
+        run: |
+          VERSION="${{ steps.version.outputs.VERSION }}"
+          MIGRATION_FILE="php-server/database/migrations/v${VERSION}.sql"
+          if [ -f "$MIGRATION_FILE" ]; then
+            cp "$MIGRATION_FILE" migrations.sql
+          else
+            # Create an empty migrations file if no migration exists for this version
+            echo "-- No schema changes in v${VERSION}" > migrations.sql
+          fi
+
+      # ── Read CHANGELOG for release notes ──────────────────────────────────
+      - name: Extract release notes from CHANGELOG
+        id: changelog
+        run: |
+          VERSION="${{ steps.version.outputs.VERSION }}"
+          # Extract the section for this version from CHANGELOG.md
+          NOTES=$(awk "/^## \[${VERSION}\]/{found=1; next} /^## \[/{if(found) exit} found{print}" CHANGELOG.md)
+          if [ -z "$NOTES" ]; then
+            NOTES="See CHANGELOG.md for details."
+          fi
+          # Write to a file to handle multiline
+          echo "$NOTES" > release_notes.txt
+
+      # ── Publish to public releases repo ───────────────────────────────────
+      # Uses RELEASES_PAT secret: a GitHub PAT with contents:write on wikihub-releases
+      - name: Publish to wikihub-releases
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_PAT }}
+          VERSION: ${{ steps.version.outputs.VERSION }}
+        run: |
+          # Create the release on the public repo
+          gh release create "v${VERSION}" \
+            --repo Akelo-Shaul/wikihub-releases \
+            --title "WikiHub v${VERSION}" \
+            --notes-file release_notes.txt \
+            php-server.zip \
+            react-build.zip \
+            migrations.sql
+
+      # ── Also tag the private source repo release ───────────────────────────
+      - name: Create release on source repo
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.version.outputs.VERSION }}
+        run: |
+          gh release create "v${VERSION}" \
+            --repo ${{ github.repository }} \
+            --title "WikiHub v${VERSION} (source)" \
+            --notes-file release_notes.txt \
+            --target ${{ github.sha }}

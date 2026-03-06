@@ -170,7 +170,9 @@ $relayFiles = @(
     "$root\relay\.htaccess",
     "$root\relay\license-admin.php",
     "$root\relay\license-create.php",
-    "$root\relay\validate-license.php"
+    "$root\relay\validate-license.php",
+    "$root\relay\version.php",
+    "$root\relay\rollout-admin.php"
 )
 # Verify all relay files exist
 $missing = $relayFiles | Where-Object { -not (Test-Path $_) }
@@ -190,11 +192,18 @@ Remove-Item $tmpDir -Recurse -Force
 Write-Host ""
 Write-Host "Build complete!"
 Write-Host ""
-Write-Host "  deploy.zip       → extract to public_html/ on your WikiHub server"
-Write-Host "  deploy-relay.zip → extract to public_html/ on oauth.wpfoss.com"
+Write-Host "  deploy.zip       -> extract to public_html/ on your WikiHub server"
+Write-Host "  deploy-relay.zip -> extract to public_html/ on oauth.wpfoss.com"
 Write-Host ""
-Write-Host "Reminders:"
+Write-Host "Relay deployment reminders:"
 Write-Host "  - Upload .htpasswd manually to oauth.wpfoss.com (never included in ZIP)"
+Write-Host "  - Create rollout.json INSIDE public_html/ (blocked from HTTP via .htaccess):"
+Write-Host '      Contents: {"channels":{"default":"1.0.0","early_access":"1.0.0"},"early_access_keys":[]}'
+Write-Host "  - version-cache.json is auto-created by version.php - no action needed"
+Write-Host ""
+Write-Host "WikiHub server reminders:"
 Write-Host "  - Create .env on the server via install.php or manually"
-Write-Host "  - See relay\setup-relay.md for full deployment instructions"
+Write-Host "  - Versioning: tag with 'git tag vX.X.X && git push --tags'"
+Write-Host "    GitHub Actions will build and publish to wikihub-releases automatically"
+Write-Host "  - Manage rollout channels at: https://oauth.wpfoss.com/rollout-admin.php"
 Write-Host ""
