@@ -1,0 +1,14 @@
+Options -MultiViews
+RewriteEngine On
+
+# Block direct access to the database schema folder
+RewriteRule ^database(/|$) - [F,L]
+
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteCond %{REQUEST_FILENAME} !-d
+RewriteRule ^ index.html [QSA,L]
+
+# Allow Google OAuth popups to communicate back to the opener window
+<IfModule mod_headers.c>
+    Header always set Cross-Origin-Opener-Policy "same-origin-allow-popups"
+</IfModule>
