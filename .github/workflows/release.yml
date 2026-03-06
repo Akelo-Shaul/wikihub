@@ -1,0 +1,76 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'   # triggers on v1.0.0, v1.1.0, etc.
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+
+    steps:
+      # 1. Check out source code
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      # 2. Set up Node.js for React build
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: document-management/package-lock.json
+
+      # 3. Install React dependencies and build
+      - name: Build React app
+        working-directory: document-management
+        run: |
+          npm ci
+          npm run build
+        env:
+          CI: false   # prevents treating warnings as errors
+
+      # 4. Package php-server.zip (excludes .env, vendor, install.php, reregister.php)
+      - name: Package PHP server
+        run: |
+          zip -r php-server.zip php-server/ \
+            --exclude "php-server/.env" \
+            --exclude "php-server/vendor/*" \
+            --exclude "php-server/public/install.php" \
+            --exclude "php-server/public/reregister.php" \
+            --exclude "php-server/database/schema.sql"
+
+      # 5. Package react-build.zip
+      - name: Package React build
+        run: |
+          cd document-management/build
+          zip -r ../../react-build.zip .
+
+      # 6. Copy the migration file for this version (or create empty one)
+      - name: Package migration SQL
+        run: |
+          VERSION="${GITHUB_REF_NAME}"        # e.g. v1.1.0
+          VER="${VERSION#v}"                   # strip 'v' → 1.1.0
+          MIGRATION="php-server/database/migrations/v${VER}.sql"
+          if [ -f "$MIGRATION" ]; then
+            cp "$MIGRATION" migrations.sql
+          else
+            echo "-- No migrations for ${VER}" > migrations.sql
+          fi
+
+      # 7. Create the GitHub Release on the PUBLIC releases repo
+      - name: Publish release to wikihub-releases
+        uses: softprops/action-gh-release@v2
+        with:
+          repository: Akelo-Shaul/wikihub-releases
+          token: ${{ secrets.RELEASES_PAT }}
+          tag_name: ${{ github.ref_name }}
+          name: WikiHub ${{ github.ref_name }}
+          draft: false
+          prerelease: false
+          body_path: CHANGELOG.md    # your release notes live here
+          files: |
+            php-server.zip
+            react-build.zip
+            migrations.sql
