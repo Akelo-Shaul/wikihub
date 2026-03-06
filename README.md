@@ -4,10 +4,10 @@
 It provides drag-and-drop link/category management, Google Drive sync, role-based access control,
 two-factor authentication, and a built-in licensing and auto-update system.
 
-**Production:** `https://fundibora.ke`
-**Relay / License server:** `https://oauth.wpfoss.com`
-**Source repo (private):** `Akelo-Shaul/wikihub`
-**Distribution repo (public):** `Akelo-Shaul/wikihub-releases`
+**Production:** `https://your-domain.com`
+**Relay / License server:** `https://your-relay-domain.com`
+**Source repo (private):** `YourOrg/wikihub`
+**Distribution repo (public):** `YourOrg/wikihub-releases`
 
 ---
 
@@ -172,14 +172,14 @@ All steps performed manually at [console.cloud.google.com](https://console.cloud
 3. **OAuth Consent Screen** (APIs & Services -> OAuth consent screen):
    - User type: External
    - App name: `WP-FOSS DMS`
-   - Support email + developer contact: Brian's Gmail
+   - Support email + developer contact: admin email address
    - Status: Testing (manually add Gmail test users here — without this, Google shows "Access blocked")
    - Scopes used at runtime: `openid`, `email`, `drive.file`, `spreadsheets`, `documents`
 4. **Created OAuth 2.0 Client ID** (APIs & Services -> Credentials -> Create Credentials):
    - Type: Web application
-   - Authorized JavaScript origins: `http://localhost:3000` and `https://fundibora.ke`
+   - Authorized JavaScript origins: `http://localhost:3000` and `https://your-domain.com`
    - Authorized redirect URIs: none (popup / postmessage flow — no redirects needed)
-   - **Client ID**: `879636280883-orrvnj8jn5lv2nf3n2e2kokkpuseq7o4.apps.googleusercontent.com`
+   - **Client ID**: `<YOUR_GOOGLE_CLIENT_ID>.apps.googleusercontent.com`
 
 > The Client ID is baked into the React build at compile time via `REACT_APP_GOOGLE_CLIENT_ID` in `.env.production`.
 > No Google SDK is installed on the PHP server — ID token verification is a single HTTP GET to
@@ -325,7 +325,7 @@ A persistent **Drive mirror** was implemented so every category becomes a Drive 
 2. Pasted the canonical `WikiHub-DMS-Sync.gs` script from `php-server/scripts/`
 3. Deployed as **Web App**: Execute as Me, access Anyone — copied the Web App URL
 4. Ran `runSetup()` with:
-   - `WEBHOOK_URL` = `https://fundibora.ke/api/webhooks/drive`
+   - `WEBHOOK_URL` = `https://your-domain.com/api/webhooks/drive`
    - `DMS_SECRET` = strong random secret (must match `APPS_SCRIPT_SECRET` in PHP `.env`)
 5. First-time authorization: clicked "Review permissions" -> Allow (Drive, Sheets, Docs)
 6. Ran `setupPollingTrigger()` to create a 5-minute time-based trigger for Drive -> DMS webhook notifications
@@ -356,7 +356,7 @@ WikiHub became a paid product. Each installation requires a license key issued b
 
 ### Keygen.sh account setup — performed manually
 
-1. Signed up at [keygen.sh](https://keygen.sh) with `brian@wpfoss.com` — selected **Dev tier** (free, up to 100 licenses)
+1. Signed up at [keygen.sh](https://keygen.sh) with `your@email.com` — selected **Dev tier** (free, up to 100 licenses)
 2. In dashboard: **Products -> New Product** — named it `WP-FOSS` — copied **Product ID**
 3. **Policies -> New Policy** — `WP-FOSS Standard`:
    - Max Machines: `1`
@@ -367,11 +367,11 @@ WikiHub became a paid product. Each installation requires a license key issued b
 4. **Settings -> Account** — copied **Account ID**
 5. **Tokens -> New Token** — type: Product Token — copied token (**shown once only, saved to password manager**)
 
-### Relay server — `oauth.wpfoss.com`
+### Relay server — `your-relay-domain.com`
 
 The relay sits between customer installations and Keygen. It holds the admin Keygen token (customers never see it) and proxies all validation.
 
-Deployed to Hostinger shared hosting at `oauth.wpfoss.com` (`public_html/`).
+Deployed to Hostinger shared hosting at `your-relay-domain.com` (`public_html/`).
 
 **Files and their access level:**
 
@@ -382,7 +382,7 @@ Deployed to Hostinger shared hosting at `oauth.wpfoss.com` (`public_html/`).
 | `license-admin.php` | Basic Auth | Dashboard: issue, suspend, reactivate, revoke, manage machines |
 | `rollout-admin.php` | Basic Auth | Release channel management: default / early access, AJAX email search |
 | `version.php` | Public (GET) | Returns version info based on rollout channel for this license key |
-| `register.php` | Public (POST) | Logs new installs to `domains.json`, emails Brian |
+| `register.php` | Public (POST) | Logs new installs to `domains.json`, emails admin |
 | `relay.php` | Public (POST) | Google OAuth relay (exchanges auth codes for tokens) |
 | `admin.php` | Basic Auth | Google OAuth credential management |
 
@@ -465,8 +465,8 @@ All relay-generated emails (license issued, suspended, reactivated, revoked, mig
 
 ### Server migration flow
 
-1. Brian clicks **Deactivate** on the old machine in `license-admin.php`
-2. Brian clicks **Send Migration Email** — customer receives `reregister.php` with step-by-step instructions
+1. Admin clicks **Deactivate** on the old machine in `license-admin.php`
+2. Admin clicks **Send Migration Email** — customer receives `reregister.php` with step-by-step instructions
 3. Customer uploads `reregister.php` to new server, opens it in browser
 4. Script POSTs the new fingerprint to `validate-license.php` which auto-activates the new machine
 5. License is now bound to the new server
@@ -479,14 +479,14 @@ All relay-generated emails (license issued, suspended, reactivated, revoked, mig
 
 | Repo | Visibility | Purpose |
 |---|---|---|
-| `Akelo-Shaul/wikihub` | Private | All source code |
-| `Akelo-Shaul/wikihub-releases` | Public | What customers download — ZIPs and SQL files |
+| `YourOrg/wikihub` | Private | All source code |
+| `YourOrg/wikihub-releases` | Public | What customers download — ZIPs and SQL files |
 
 **RELEASES_PAT setup (one-time, performed manually):**
 1. GitHub -> Settings -> Developer Settings -> Personal Access Tokens -> Fine-grained tokens
-2. Created token scoped to `Akelo-Shaul/wikihub-releases` with `Contents: Read and Write`
+2. Created token scoped to `YourOrg/wikihub-releases` with `Contents: Read and Write`
 3. Copied token value
-4. Went to `Akelo-Shaul/wikihub` -> Settings -> Secrets and variables -> Actions
+4. Went to `YourOrg/wikihub` -> Settings -> Secrets and variables -> Actions
 5. Created secret named `RELEASES_PAT` with the token value
 
 > The automatic `GITHUB_TOKEN` only has access to the repo the workflow runs in.
@@ -506,7 +506,7 @@ The workflow automatically:
 2. Runs `npm run build` -> builds `react-build.zip`
 3. Copies `php-server/database/migrations/v1.1.0.sql` as `migrations.sql`
 4. Extracts the `## [1.1.0]` section from `CHANGELOG.md` as release notes
-5. Creates a GitHub Release on `Akelo-Shaul/wikihub-releases` with all three assets attached
+5. Creates a GitHub Release on `YourOrg/wikihub-releases` with all three assets attached
 6. Creates a source-only release on the private repo
 
 **Asset names are fixed** — `version.php` on the relay parses these exact names:
@@ -592,7 +592,7 @@ Produces:
 | Output | Contents | Deploy to |
 |---|---|---|
 | `deploy.zip` | React build + PHP backend (obfuscated src) + vendor | `public_html/` on customer server |
-| `deploy-relay.zip` | All relay PHP files flat | `public_html/` on `oauth.wpfoss.com` |
+| `deploy-relay.zip` | All relay PHP files flat | `public_html/` on `your-relay-domain.com` |
 
 **Why `.NET ZipArchive` instead of `Compress-Archive`:**
 Windows `Compress-Archive` writes ZIP entries using backslash paths (`vendor\phpmailer\phpmailer\SMTP.php`). When extracted on Linux, these become literal flat filenames instead of a directory tree, which breaks PHP's Composer autoloader entirely. The script uses `.NET ZipArchive` directly and forces forward-slash paths in all entry names.
@@ -625,20 +625,20 @@ Windows `Compress-Archive` writes ZIP entries using backslash paths (`vendor\php
 
 - **URL**: [console.cloud.google.com](https://console.cloud.google.com)
 - **Project**: `WP-FOSS DMS`
-- **Client ID**: `879636280883-orrvnj8jn5lv2nf3n2e2kokkpuseq7o4.apps.googleusercontent.com`
+- **Client ID**: `<YOUR_GOOGLE_CLIENT_ID>.apps.googleusercontent.com`
 - **Enabled APIs**: Google Sheets API, Google Drive API, Google Docs API
 - **Consent screen status**: External, Testing mode — add Gmail test users at APIs & Services -> Audience -> Test users
-- **Authorized origins**: `http://localhost:3000`, `https://fundibora.ke`
+- **Authorized origins**: `http://localhost:3000`, `https://your-domain.com`
 - **When to return**: adding a new customer domain, moving to Production status (Publish App button), rotating the Client ID
 
 ### Keygen.sh (License Management SaaS)
 
 - **URL**: [keygen.sh](https://keygen.sh)
-- **Account**: `brian@wpfoss.com` (Dev tier — up to 100 licenses, free)
+- **Account**: `your@email.com` (Dev tier — up to 100 licenses, free)
 - **Product**: `WP-FOSS`
 - **Policy**: `WP-FOSS Standard` (1 machine, strict, fingerprint required)
-- **Admin dashboard for licenses**: `https://oauth.wpfoss.com/license-admin.php` (Basic Auth)
-- **Admin dashboard for rollout**: `https://oauth.wpfoss.com/rollout-admin.php` (Basic Auth)
+- **Admin dashboard for licenses**: `https://your-relay-domain.com/license-admin.php` (Basic Auth)
+- **Admin dashboard for rollout**: `https://your-relay-domain.com/rollout-admin.php` (Basic Auth)
 
 ### ZeptoMail (Relay Transactional Email)
 
@@ -650,16 +650,16 @@ Windows `Compress-Archive` writes ZIP entries using backslash paths (`vendor\php
 ### Hostinger (Web Hosting)
 
 - **Panel**: [hpanel.hostinger.com](https://hpanel.hostinger.com)
-- **Customer install**: `fundibora.ke` — Shared hosting, Apache, PHP 8, MySQL
-- **Relay server**: `oauth.wpfoss.com` — Shared hosting, Apache, PHP 8
+- **Customer install**: `your-domain.com` — Shared hosting, Apache, PHP 8, MySQL
+- **Relay server**: `your-relay-domain.com` — Shared hosting, Apache, PHP 8
 - **File Manager**: browser-based, used for uploading ZIPs and extracting them
 - **SSH restriction**: write access restricted to `public_html/` only — cannot create files in parent directories
 - **Critical**: `DB_HOST=localhost` not `127.0.0.1` — Hostinger MySQL is socket-based; `127.0.0.1` causes `Access denied`
 
 ### GitHub
 
-- **Private source**: `Akelo-Shaul/wikihub`
-- **Public distribution**: `Akelo-Shaul/wikihub-releases`
+- **Private source**: `YourOrg/wikihub`
+- **Public distribution**: `YourOrg/wikihub-releases`
 - **`RELEASES_PAT` secret**: fine-grained PAT with `Contents: Read and Write` on `wikihub-releases`, stored in `wikihub` repo secrets
 - **Releases**: tagged automatically by GitHub Actions on `v*.*.*` push — three assets per release
 
@@ -667,7 +667,7 @@ Windows `Compress-Archive` writes ZIP entries using backslash paths (`vendor\php
 
 ## 13. Deployment (Hostinger)
 
-### Customer server — `fundibora.ke`
+### Customer server — `your-domain.com`
 
 ```
 public_html/
@@ -688,7 +688,7 @@ public_html/
     └── schema.sql      # Reference copy
 ```
 
-### Relay server — `oauth.wpfoss.com`
+### Relay server — `your-relay-domain.com`
 
 ```
 public_html/
@@ -715,7 +715,7 @@ After uploading and extracting `deploy-relay.zip`:
 php -r "echo password_hash('your-admin-password', PASSWORD_BCRYPT) . PHP_EOL;"
 
 # In Hostinger File Manager, create .htpasswd in public_html/:
-# Contents: brian:$2y$10$...the_hash_above...
+# Contents: admin:$2y$10$...the_hash_above...
 
 # Create rollout.json in public_html/:
 # Contents:
@@ -736,7 +736,7 @@ php -r "echo password_hash('your-admin-password', PASSWORD_BCRYPT) . PHP_EOL;"
 
 **Relay server changed:**
 - [ ] Run `build.ps1` to produce `deploy-relay.zip`
-- [ ] Upload and extract `deploy-relay.zip` to `public_html/` on `oauth.wpfoss.com`
+- [ ] Upload and extract `deploy-relay.zip` to `public_html/` on `your-relay-domain.com`
 - [ ] Verify `.htpasswd` and `rollout.json` are still present (they are not in the ZIP)
 
 ---
@@ -747,7 +747,7 @@ php -r "echo password_hash('your-admin-password', PASSWORD_BCRYPT) . PHP_EOL;"
 Customer browser
        |
        v
-https://fundibora.ke
+https://your-domain.com
        |
        +-- index.html (React SPA)
        |       |
@@ -756,13 +756,13 @@ https://fundibora.ke
        |       +-- All other requests -> api/index.php (PHP router) |
        |                                                             |
        v                                                             v
-api/index.php                                         oauth.wpfoss.com/version.php
+api/index.php                                    your-relay-domain.com/version.php
        |                                                      |
        +-- AuthController   (login, 2FA, Google)              +-- rollout.json
        +-- CategoryController (CRUD, visibility)              +-- version-cache.json (1hr)
        +-- LinkController   (CRUD, move, duplicate)           +-- GitHub Releases API
        +-- SystemController (version check, update)
-       +-- WikiHubController (Drive sync setup)        oauth.wpfoss.com/validate-license.php
+       +-- WikiHubController (Drive sync setup)   your-relay-domain.com/validate-license.php
        +-- NotificationsController                                   |
        +-- AnnouncementsController                                   v
        |                                                      api.keygen.sh
