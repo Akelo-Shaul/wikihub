@@ -17,5 +17,9 @@ DROP TABLE IF EXISTS users;
 DROP TABLE IF EXISTS categories;
 DROP TABLE IF EXISTS organizations;
 DROP TABLE IF EXISTS settings;
+DROP TABLE IF EXISTS platform_audit_log;
+DROP TABLE IF EXISTS platform_admins;
+DROP TABLE IF EXISTS payments;
+DROP TABLE IF EXISTS email_verifications;
 
 SET FOREIGN_KEY_CHECKS = 1;

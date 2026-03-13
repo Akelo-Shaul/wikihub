@@ -3,37 +3,10 @@
  * WikiHub OAuth Admin Dashboard
  *
  * Access: https://oauth.wpfoss.com/admin.php
- * Protected by PHP-level Basic Auth reading credentials from .htpasswd.
- * (browser shows a native username/password prompt — no custom login page needed)
+ * Protected by session auth (admin-login.php).
  */
 
-// ── PHP-level Basic Auth ──────────────────────────────────────────────────────
-// Works regardless of Apache AllowOverride / .htaccess configuration.
-$htpasswdPath = __DIR__ . '/.htpasswd';
-if (!file_exists($htpasswdPath)) {
-    header('HTTP/1.1 503 Service Unavailable');
-    exit('Admin access is not configured. Upload .htpasswd to the relay directory.');
-}
-
-$authUser = $_SERVER['PHP_AUTH_USER'] ?? '';
-$authPass = $_SERVER['PHP_AUTH_PW'] ?? '';
-$authorized = false;
-
-foreach (file($htpasswdPath, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $line) {
-    if ($line === '' || $line[0] === '#') continue;
-    [$htUser, $htHash] = array_pad(explode(':', $line, 2), 2, '');
-    if ($htUser === $authUser && password_verify($authPass, $htHash)) {
-        $authorized = true;
-        break;
-    }
-}
-
-if (!$authorized) {
-    header('WWW-Authenticate: Basic realm="WikiHub OAuth Admin"');
-    header('HTTP/1.1 401 Unauthorized');
-    exit;
-}
-// ─────────────────────────────────────────────────────────────────────────────
+require_once __DIR__ . '/auth-check.php';
 
 // domains.json lives one level above public_html — not accessible via HTTP
 define('DOMAINS_FILE', dirname(__DIR__) . '/domains.json');
@@ -42,12 +15,33 @@ $domains = file_exists(DOMAINS_FILE)
     ? (json_decode(file_get_contents(DOMAINS_FILE), true) ?? [])
     : [];
 
-// Handle approve / unapprove POST action
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'], $_POST['index'])) {
-    $i = (int) $_POST['index'];
-    if (array_key_exists($i, $domains)) {
-        $domains[$i]['approved'] = $_POST['action'] === 'approve';
-        file_put_contents(DOMAINS_FILE, json_encode($domains, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+// Handle POST actions
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $action = $_POST['action'] ?? '';
+
+    if ($action === 'add') {
+        // Manually add a domain
+        $newDomain = trim($_POST['domain'] ?? '');
+        if ($newDomain && filter_var($newDomain, FILTER_VALIDATE_URL)) {
+            $already = array_filter($domains, fn($d) => $d['domain'] === $newDomain);
+            if (!$already) {
+                $domains[] = [
+                    'domain'        => $newDomain,
+                    'registered_at' => date('c'),
+                    'approved'      => false,
+                ];
+                file_put_contents(DOMAINS_FILE, json_encode($domains, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+            }
+        }
+    } elseif (isset($_POST['index'])) {
+        $i = (int) $_POST['index'];
+        if ($action === 'delete') {
+            array_splice($domains, $i, 1);
+            file_put_contents(DOMAINS_FILE, json_encode(array_values($domains), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+        } elseif (array_key_exists($i, $domains)) {
+            $domains[$i]['approved'] = $action === 'approve';
+            file_put_contents(DOMAINS_FILE, json_encode($domains, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+        }
     }
     header('Location: admin.php');
     exit;
@@ -64,16 +58,30 @@ $approved = array_filter($domains, fn($d) =>  $d['approved']);
   <title>WikiHub — Google Admin</title>
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-    body { font-family: system-ui, -apple-system, sans-serif; background: #f3f4f6;
-           min-height: 100vh; padding: 2rem 1rem; }
-    .wrap { max-width: 820px; margin: 0 auto; }
+    body { font-family: system-ui, -apple-system, sans-serif; background: #f3f4f6; min-height: 100vh; }
+    .wrap { max-width: 820px; margin: 0 auto; padding: 1.5rem 1rem; }
     h1 { font-size: 1.5rem; font-weight: 800; color: #111; }
-    .page-header { display:flex; justify-content:space-between; align-items:center; margin-bottom:1rem; flex-wrap:wrap; gap:.75rem; }
-    .nav { display:flex; gap:.5rem; flex-wrap:wrap; }
-    .nav a { font-size:.82rem; color:#6366f1; text-decoration:none; padding:.3rem .75rem;
-             border:1px solid #c7d2fe; border-radius:6px; background:#eef2ff; }
-    .nav a:hover { background:#e0e7ff; }
-    .nav a.active { background:#6366f1; color:#fff; border-color:#6366f1; pointer-events:none; }
+    .nav-bar { background:#fff; border-bottom:1px solid #e5e7eb; padding:0 1rem; display:flex; align-items:stretch; justify-content:space-between; position:sticky; top:0; z-index:50; }
+    .nav-sections { display:flex; align-items:stretch; }
+    .nav-section-tab { display:flex; align-items:center; padding:.65rem 1rem; font-size:.82rem; font-weight:600; color:#6b7280; text-decoration:none; border-bottom:2px solid transparent; white-space:nowrap; }
+    .nav-section-tab:hover { color:#111; background:#f9fafb; }
+    .nav-section-tab.active { color:#4f46e5; border-bottom-color:#4f46e5; }
+    .nav-divider-v { width:1px; background:#e5e7eb; margin:.4rem 0; }
+    .nav-right { display:flex; align-items:center; gap:.1rem; }
+    .nav-right a { font-size:.79rem; color:#6b7280; text-decoration:none; padding:.65rem .7rem; border-bottom:2px solid transparent; }
+    .nav-right a:hover { color:#111; background:#f9fafb; }
+    .nav-right a.active { color:#4f46e5; border-bottom-color:#4f46e5; }
+    .nav-sub-bar { background:#f9fafb; border-bottom:1px solid #e5e7eb; padding:0 1rem; display:flex; align-items:stretch; }
+    .nav-sub-bar a { font-size:.79rem; color:#6b7280; text-decoration:none; padding:.4rem .85rem; border-bottom:2px solid transparent; display:flex; align-items:center; }
+    .nav-sub-bar a:hover { color:#374151; }
+    .nav-sub-bar a.active { color:#4f46e5; border-bottom-color:#4f46e5; font-weight:600; }
+    .avatar-wrap { position:relative; display:flex; align-items:center; padding:.5rem 0; }
+    .avatar-btn { width:28px; height:28px; border-radius:50%; background:#4f46e5; color:#fff; border:none; cursor:pointer; font-size:.65rem; font-weight:800; display:inline-flex; align-items:center; justify-content:center; }
+    .avatar-menu { display:none; position:absolute; right:0; top:calc(100% + 6px); background:#fff; border:1px solid #e5e7eb; border-radius:10px; padding:1rem; box-shadow:0 4px 20px rgba(0,0,0,.1); min-width:140px; text-align:center; z-index:100; }
+    .avatar-menu-avatar { width:40px; height:40px; border-radius:50%; background:#4f46e5; color:#fff; font-size:.85rem; font-weight:800; display:flex; align-items:center; justify-content:center; margin:0 auto .5rem; }
+    .avatar-menu-name { font-size:.82rem; font-weight:600; color:#111; margin-bottom:.75rem; }
+    .avatar-menu-logout { display:block; font-size:.79rem; color:#dc2626; background:#fef2f2; border:1px solid #fecaca; border-radius:6px; padding:.3rem .7rem; text-decoration:none; }
+    .avatar-menu-logout:hover { background:#fee2e2; }
     h2 { font-size: .85rem; font-weight: 700; color: #6b7280; text-transform: uppercase;
          letter-spacing: .06em; margin: 1.5rem 0 .75rem; }
     .info { background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 8px;
@@ -98,18 +106,43 @@ $approved = array_filter($domains, fn($d) =>  $d['approved']);
     .btn-approve:hover   { background: #15803d; }
     .btn-unapprove:hover { background: #d1d5db; }
     .count { font-size: .75rem; color: #9ca3af; margin-left: .4rem; font-weight: 400; }
+    .admin-tag { font-size: .72rem; color: #9ca3af; }
+    .btn-delete { background: #fee2e2; color: #dc2626; margin-left: .3rem; }
+    .btn-delete:hover { background: #fecaca; }
+    .add-form { display:flex; gap:.5rem; margin-bottom:1.25rem; }
+    .add-form input { flex:1; padding:.4rem .75rem; border:1px solid #d1d5db; border-radius:6px; font-size:.85rem; }
+    .add-form input:focus { outline:none; border-color:#6366f1; box-shadow:0 0 0 2px rgba(99,102,241,.15); }
+    .btn-add { background:#4f46e5; color:#fff; white-space:nowrap; }
+    .btn-add:hover { background:#4338ca; }
   </style>
 </head>
 <body>
-<div class="wrap">
-  <div class="page-header">
-    <h1>WikiHub — Google Admin</h1>
-    <nav class="nav">
-      <a href="license-admin.php">Licenses</a>
-      <a href="rollout-admin.php">Rollout</a>
-      <a href="admin.php" class="active">Google Admin</a>
-    </nav>
+<?php $initials = strtoupper(substr($currentAdmin['username'], 0, 2)); ?>
+<nav class="nav-bar">
+  <div class="nav-sections">
+    <a href="license-admin.php" class="nav-section-tab active">Self-Hosted</a>
+    <div class="nav-divider-v"></div>
+    <a href="saas-admin.php" class="nav-section-tab">SaaS</a>
   </div>
+  <div class="nav-right">
+    <a href="audit-log.php">Audit Log</a>
+    <a href="admins.php">Manage Admins</a>
+    <div class="avatar-wrap">
+      <button class="avatar-btn" id="avatar-btn" onclick="toggleAvatar()" type="button"><?= htmlspecialchars($initials, ENT_QUOTES) ?></button>
+      <div class="avatar-menu" id="avatar-menu">
+        <div class="avatar-menu-avatar"><?= htmlspecialchars($initials, ENT_QUOTES) ?></div>
+        <div class="avatar-menu-name"><?= htmlspecialchars($currentAdmin['username'], ENT_QUOTES) ?></div>
+        <a href="logout.php" class="avatar-menu-logout">Logout</a>
+      </div>
+    </div>
+  </div>
+</nav>
+<nav class="nav-sub-bar">
+  <a href="license-admin.php">Licenses</a>
+  <a href="rollout-admin.php">Rollout</a>
+  <a href="admin.php" class="active">Google Admin</a>
+</nav>
+<div class="wrap">
 
   <div class="info">
     Domains marked <strong>Pending</strong> need to be added to
@@ -118,6 +151,12 @@ $approved = array_filter($domains, fn($d) =>  $d['approved']);
     before Drive authentication will work for that install.
     After adding, click <strong>Mark Approved</strong> to track completion.
   </div>
+
+  <form method="post" class="add-form">
+    <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken, ENT_QUOTES) ?>">
+    <input type="url" name="domain" placeholder="https://wiki.example.com" required>
+    <button name="action" value="add" class="btn-add">+ Add Domain Manually</button>
+  </form>
 
   <h2>Pending <span class="count">(<?= count($pending) ?>)</span></h2>
   <table>
@@ -130,8 +169,10 @@ $approved = array_filter($domains, fn($d) =>  $d['approved']);
         <td><span class="badge pending">Pending</span></td>
         <td>
           <form method="post" style="display:inline">
+            <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken, ENT_QUOTES) ?>">
             <input type="hidden" name="index" value="<?= $i ?>">
             <button name="action" value="approve" class="btn-approve">Mark Approved</button>
+            <button name="action" value="delete" class="btn-delete" onclick="return confirm('Remove this domain?')">Delete</button>
           </form>
         </td>
       </tr>
@@ -152,8 +193,10 @@ $approved = array_filter($domains, fn($d) =>  $d['approved']);
         <td><span class="badge approved">Approved</span></td>
         <td>
           <form method="post" style="display:inline">
+            <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken, ENT_QUOTES) ?>">
             <input type="hidden" name="index" value="<?= $i ?>">
             <button name="action" value="unapprove" class="btn-unapprove">Unapprove</button>
+            <button name="action" value="delete" class="btn-delete" onclick="return confirm('Remove this domain?')">Delete</button>
           </form>
         </td>
       </tr>
@@ -164,5 +207,16 @@ $approved = array_filter($domains, fn($d) =>  $d['approved']);
   </table>
 
 </div>
+<script>
+function toggleAvatar() {
+    const m = document.getElementById('avatar-menu');
+    m.style.display = m.style.display === 'block' ? 'none' : 'block';
+}
+document.addEventListener('click', function(e) {
+    const btn = document.getElementById('avatar-btn');
+    const menu = document.getElementById('avatar-menu');
+    if (btn && !btn.contains(e.target)) menu.style.display = 'none';
+});
+</script>
 </body>
 </html>

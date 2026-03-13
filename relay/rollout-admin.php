@@ -1,10 +1,9 @@
 <?php
-session_start();
 /**
  * WikiHub Rollout Admin
  *
  * Access: https://oauth.wpfoss.com/rollout-admin.php
- * Protected by Basic Auth (same .htpasswd as license-admin.php).
+ * Protected by session auth (admin-login.php).
  *
  * Features:
  *  - View current default and early access channel versions
@@ -14,29 +13,11 @@ session_start();
  *  - "Roll out to everyone" — sets default = latest GitHub release
  */
 
-define('ROLLOUT_FILE',       __DIR__ . '/rollout.json');
-define('CACHE_FILE',         __DIR__ . '/version-cache.json');
-define('GITHUB_REPO',        'Akelo-Shaul/wikihub-releases');
-define('KEYGEN_ACCOUNT_ID',  '5fab1a1d-d97d-4ab6-a32c-8cedfdf831ff');
-define('KEYGEN_PRODUCT_TOKEN','prod-3b39d9a7fcbf2f19de4c7bcbce51a3510d4d06103f5902812f99dba797e357bfv3');
+require_once __DIR__ . '/auth-check.php';
 
-// ── Basic Auth ────────────────────────────────────────────────────────────────
-$htpasswd = __DIR__ . '/.htpasswd';
-if (file_exists($htpasswd)) {
-    $user = $_SERVER['PHP_AUTH_USER'] ?? '';
-    $pass = $_SERVER['PHP_AUTH_PW']   ?? '';
-    $lines = file($htpasswd, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
-    $ok = false;
-    foreach ($lines as $line) {
-        [$u, $hash] = explode(':', $line, 2) + ['', ''];
-        if ($u === $user && password_verify($pass, $hash)) { $ok = true; break; }
-    }
-    if (!$ok) {
-        header('WWW-Authenticate: Basic realm="WikiHub Admin"');
-        header('HTTP/1.0 401 Unauthorized');
-        exit('Unauthorized');
-    }
-}
+define('ROLLOUT_FILE', __DIR__ . '/rollout.json');
+define('CACHE_FILE',   __DIR__ . '/version-cache.json');
+define('GITHUB_REPO',  'Akelo-Shaul/wikihub-releases');
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 function loadRollout(): array
@@ -55,7 +36,6 @@ function saveRollout(array $data): void
 
 function getLatestGitHubRelease(): ?string
 {
-    // Check cache first (1hr)
     if (file_exists(CACHE_FILE)) {
         $cache = json_decode(file_get_contents(CACHE_FILE), true) ?? [];
         if (isset($cache['fetched_at']) && (time() - $cache['fetched_at']) < 3600) {
@@ -66,21 +46,21 @@ function getLatestGitHubRelease(): ?string
     $ch = curl_init('https://api.github.com/repos/' . GITHUB_REPO . '/releases/latest');
     curl_setopt_array($ch, [
         CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_HTTPHEADER     => [
-            'Accept: application/vnd.github+json',
-            'User-Agent: WikiHub-Relay/1.0',
-        ],
-        CURLOPT_TIMEOUT => 10,
+        CURLOPT_HTTPHEADER     => ['Accept: application/vnd.github+json', 'User-Agent: WikiHub-Relay/1.0'],
+        CURLOPT_TIMEOUT        => 10,
     ]);
     $res  = curl_exec($ch);
     $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
     curl_close($ch);
 
-    if ($code === 404) return 'NONE';   // repo exists but no releases published yet
+    if ($code === 404) return 'NONE';
     if ($code !== 200 || !$res) return null;
 
-    $release = json_decode($res, true) ?? [];
-    return ltrim($release['tag_name'] ?? '', 'v') ?: null;
+    $tag = ltrim(json_decode($res, true)['tag_name'] ?? '', 'v');
+    if ($tag) {
+        file_put_contents(CACHE_FILE, json_encode(['fetched_at' => time(), 'tag' => $tag]));
+    }
+    return $tag ?: null;
 }
 
 function h(string $s): string
@@ -88,52 +68,25 @@ function h(string $s): string
     return htmlspecialchars($s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 }
 
-function keygenGet(string $path): array
+// ── MySQL license lookup helpers ──────────────────────────────────────────────
+function searchLicensesByEmail(string $email, PDO $pdo): array
 {
-    $ch = curl_init('https://api.keygen.sh/v1/accounts/' . KEYGEN_ACCOUNT_ID . $path);
-    curl_setopt_array($ch, [
-        CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_HTTPHEADER     => [
-            'Accept: application/vnd.api+json',
-            'Authorization: Bearer ' . KEYGEN_PRODUCT_TOKEN,
-        ],
-        CURLOPT_TIMEOUT => 10,
-    ]);
-    $res  = curl_exec($ch);
-    $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-    curl_close($ch);
-    return ['code' => $code, 'body' => json_decode($res ?: '{}', true) ?? []];
+    $stmt = $pdo->prepare(
+        "SELECT license_key, email, domain_note, status FROM licenses WHERE email = ? ORDER BY created_at DESC"
+    );
+    $stmt->execute([$email]);
+    return $stmt->fetchAll();
 }
 
-// Search Keygen licenses by metadata.email, return array of {key, id, email, status}
-function searchLicensesByEmail(string $email): array
+function buildEmailMap(array $keys, PDO $pdo): array
 {
-    $result = keygenGet('/licenses?limit=100');
-    $found  = [];
-    foreach ($result['body']['data'] ?? [] as $lic) {
-        $meta = $lic['attributes']['metadata'] ?? [];
-        if (strtolower($meta['email'] ?? '') === strtolower($email)) {
-            $found[] = [
-                'id'     => $lic['id'],
-                'key'    => $lic['attributes']['key']    ?? '',
-                'email'  => $meta['email']               ?? '',
-                'domain' => $meta['domain']              ?? '',
-                'status' => $lic['attributes']['status'] ?? 'unknown',
-            ];
-        }
-    }
-    return $found;
-}
-
-// Build email map for all licenses (id => email) — used to annotate early access list
-function buildEmailMap(): array
-{
-    $result = keygenGet('/licenses?limit=100');
-    $map    = [];
-    foreach ($result['body']['data'] ?? [] as $lic) {
-        $key   = $lic['attributes']['key']                ?? '';
-        $email = $lic['attributes']['metadata']['email'] ?? '';
-        if ($key) $map[$key] = $email;
+    if (empty($keys)) return [];
+    $placeholders = implode(',', array_fill(0, count($keys), '?'));
+    $stmt = $pdo->prepare("SELECT license_key, email FROM licenses WHERE license_key IN ({$placeholders})");
+    $stmt->execute($keys);
+    $map = [];
+    foreach ($stmt->fetchAll() as $row) {
+        $map[$row['license_key']] = $row['email'];
     }
     return $map;
 }
@@ -143,9 +96,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET' && ($_GET['action'] ?? '') === 'search_
     $email    = trim($_GET['email'] ?? '');
     $rollout  = loadRollout();
     $earlyKeys = $rollout['early_access_keys'] ?? [];
-    $results  = $email ? searchLicensesByEmail($email) : [];
+    $results  = $email ? searchLicensesByEmail($email, $pdo) : [];
+    // Normalise keys to match old Keygen format the JS expects
+    $normalized = array_map(fn($r) => [
+        'key'    => $r['license_key'],
+        'email'  => $r['email'],
+        'domain' => $r['domain_note'],
+        'status' => $r['status'],
+    ], $results);
     header('Content-Type: application/json');
-    echo json_encode(['results' => $results, 'earlyKeys' => $earlyKeys]);
+    echo json_encode(['results' => $normalized, 'earlyKeys' => $earlyKeys]);
     exit;
 }
 
@@ -154,7 +114,7 @@ $flash = $_SESSION['flash'] ?? null;
 unset($_SESSION['flash']);
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $action  = $_POST['action']  ?? '';
+    $action  = $_POST['action'] ?? '';
     $rollout = loadRollout();
 
     if ($action === 'set_default') {
@@ -162,6 +122,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($v) {
             $rollout['channels']['default'] = $v;
             saveRollout($rollout);
+            auditLog($pdo, $currentAdmin['id'], $currentAdmin['username'], 'set_default_channel', 'rollout', $v, '', '');
             $_SESSION['flash'] = ['type' => 'success', 'msg' => "Default channel set to v{$v}."];
         }
 
@@ -170,6 +131,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($v) {
             $rollout['channels']['early_access'] = $v;
             saveRollout($rollout);
+            auditLog($pdo, $currentAdmin['id'], $currentAdmin['username'], 'set_early_access_channel', 'rollout', $v, '', '');
             $_SESSION['flash'] = ['type' => 'success', 'msg' => "Early access channel set to v{$v}."];
         }
 
@@ -178,7 +140,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($latest) {
             $rollout['channels']['default'] = $latest;
             saveRollout($rollout);
-            $_SESSION['flash'] = ['type' => 'success', 'msg' => "Rolled out v{$latest} to everyone (default channel updated)."];
+            auditLog($pdo, $currentAdmin['id'], $currentAdmin['username'], 'rollout_everyone', 'rollout', $latest, '', '');
+            $_SESSION['flash'] = ['type' => 'success', 'msg' => "Rolled out v{$latest} to everyone."];
         } else {
             $_SESSION['flash'] = ['type' => 'error', 'msg' => 'Could not fetch latest release from GitHub. Try again.'];
         }
@@ -191,22 +154,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $keys[] = $key;
                 $rollout['early_access_keys'] = array_values($keys);
                 saveRollout($rollout);
-                $_SESSION['flash'] = ['type' => 'success', 'msg' => "Key added to early access."];
+                auditLog($pdo, $currentAdmin['id'], $currentAdmin['username'], 'add_early_access_key', 'license', $key, '', '');
+                $_SESSION['flash'] = ['type' => 'success', 'msg' => 'Key added to early access.'];
             } else {
-                $_SESSION['flash'] = ['type' => 'info', 'msg' => "Key is already in early access."];
+                $_SESSION['flash'] = ['type' => 'info', 'msg' => 'Key is already in early access.'];
             }
         }
 
     } elseif ($action === 'remove_early_key') {
         $key = trim($_POST['key'] ?? '');
         if ($key) {
-            $keys = array_values(array_filter(
+            $rollout['early_access_keys'] = array_values(array_filter(
                 $rollout['early_access_keys'] ?? [],
                 fn($k) => $k !== $key
             ));
-            $rollout['early_access_keys'] = $keys;
             saveRollout($rollout);
-            $_SESSION['flash'] = ['type' => 'success', 'msg' => "Key removed from early access."];
+            auditLog($pdo, $currentAdmin['id'], $currentAdmin['username'], 'remove_early_access_key', 'license', $key, '', '');
+            $_SESSION['flash'] = ['type' => 'success', 'msg' => 'Key removed from early access.'];
         }
     }
 
@@ -220,9 +184,7 @@ $defaultVer    = $rollout['channels']['default']      ?? '1.0.0';
 $earlyVer      = $rollout['channels']['early_access'] ?? '1.0.0';
 $earlyKeys     = $rollout['early_access_keys']         ?? [];
 $latestRelease = getLatestGitHubRelease();
-
-// Annotate early access keys with emails
-$emailMap      = !empty($earlyKeys) ? buildEmailMap() : [];
+$emailMap      = !empty($earlyKeys) ? buildEmailMap($earlyKeys, $pdo) : [];
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -232,17 +194,32 @@ $emailMap      = !empty($earlyKeys) ? buildEmailMap() : [];
 <title>WikiHub — Rollout Admin</title>
 <style>
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-body { font-family: system-ui, -apple-system, sans-serif; background: #f3f4f6;
-       min-height: 100vh; padding: 2rem 1rem; color: #111; }
-.wrap { max-width: 760px; margin: 0 auto; }
+body { font-family: system-ui, -apple-system, sans-serif; background: #f3f4f6; min-height: 100vh; color: #111; }
+.wrap { max-width: 760px; margin: 0 auto; padding: 1.5rem 1rem; }
 h1 { font-size: 1.4rem; font-weight: 800; }
 .sub { color: #6b7280; font-size: .85rem; margin-bottom: 1.5rem; }
-.page-header { display:flex; justify-content:space-between; align-items:center; margin-bottom:.2rem; flex-wrap:wrap; gap:.75rem; }
-.nav { display:flex; gap:.5rem; flex-wrap:wrap; }
-.nav a { font-size:.82rem; color:#6366f1; text-decoration:none; padding:.3rem .75rem;
-         border:1px solid #c7d2fe; border-radius:6px; background:#eef2ff; }
-.nav a:hover { background:#e0e7ff; }
-.nav a.active { background:#6366f1; color:#fff; border-color:#6366f1; pointer-events:none; }
+.page-header { margin-bottom: .2rem; }
+.nav-bar { background:#fff; border-bottom:1px solid #e5e7eb; padding:0 1rem; display:flex; align-items:stretch; justify-content:space-between; position:sticky; top:0; z-index:50; }
+.nav-sections { display:flex; align-items:stretch; }
+.nav-section-tab { display:flex; align-items:center; padding:.65rem 1rem; font-size:.82rem; font-weight:600; color:#6b7280; text-decoration:none; border-bottom:2px solid transparent; white-space:nowrap; }
+.nav-section-tab:hover { color:#111; background:#f9fafb; }
+.nav-section-tab.active { color:#4f46e5; border-bottom-color:#4f46e5; }
+.nav-divider-v { width:1px; background:#e5e7eb; margin:.4rem 0; }
+.nav-right { display:flex; align-items:center; gap:.1rem; }
+.nav-right a { font-size:.79rem; color:#6b7280; text-decoration:none; padding:.65rem .7rem; border-bottom:2px solid transparent; }
+.nav-right a:hover { color:#111; background:#f9fafb; }
+.nav-right a.active { color:#4f46e5; border-bottom-color:#4f46e5; }
+.nav-sub-bar { background:#f9fafb; border-bottom:1px solid #e5e7eb; padding:0 1rem; display:flex; align-items:stretch; }
+.nav-sub-bar a { font-size:.79rem; color:#6b7280; text-decoration:none; padding:.4rem .85rem; border-bottom:2px solid transparent; display:flex; align-items:center; }
+.nav-sub-bar a:hover { color:#374151; }
+.nav-sub-bar a.active { color:#4f46e5; border-bottom-color:#4f46e5; font-weight:600; }
+.avatar-wrap { position:relative; display:flex; align-items:center; padding:.5rem 0; }
+.avatar-btn { width:28px; height:28px; border-radius:50%; background:#4f46e5; color:#fff; border:none; cursor:pointer; font-size:.65rem; font-weight:800; display:inline-flex; align-items:center; justify-content:center; }
+.avatar-menu { display:none; position:absolute; right:0; top:calc(100% + 6px); background:#fff; border:1px solid #e5e7eb; border-radius:10px; padding:1rem; box-shadow:0 4px 20px rgba(0,0,0,.1); min-width:140px; text-align:center; z-index:100; }
+.avatar-menu-avatar { width:40px; height:40px; border-radius:50%; background:#4f46e5; color:#fff; font-size:.85rem; font-weight:800; display:flex; align-items:center; justify-content:center; margin:0 auto .5rem; }
+.avatar-menu-name { font-size:.82rem; font-weight:600; color:#111; margin-bottom:.75rem; }
+.avatar-menu-logout { display:block; font-size:.79rem; color:#dc2626; background:#fef2f2; border:1px solid #fecaca; border-radius:6px; padding:.3rem .7rem; text-decoration:none; }
+.avatar-menu-logout:hover { background:#fee2e2; }
 .card { background: #fff; border: 1px solid #e5e7eb; border-radius: 12px;
         padding: 1.5rem; margin-bottom: 1.5rem; }
 .card h2 { font-size: 1rem; font-weight: 700; margin-bottom: 1rem; }
@@ -278,7 +255,6 @@ input[type=text]:focus { border-color: #6366f1; box-shadow: 0 0 0 2px #e0e7ff; }
 .keys-list li { display: flex; justify-content: space-between; align-items: center;
                 padding: .5rem .75rem; border: 1px solid #e5e7eb; border-radius: 7px;
                 margin-bottom: .4rem; font-family: monospace; font-size: .8rem; background: #fafafa; }
-.keys-list li:empty { display: none; }
 .empty-hint { color: #9ca3af; font-size: .82rem; font-style: italic; }
 .rollout-box { background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 10px; padding: 1.25rem; }
 .rollout-box p { font-size: .85rem; color: #15803d; margin-bottom: 1rem; }
@@ -288,22 +264,40 @@ input[type=text]:focus { border-color: #6366f1; box-shadow: 0 0 0 2px #e0e7ff; }
 </style>
 </head>
 <body>
-<div class="wrap">
-  <div class="page-header">
-    <h1>WikiHub — Rollout Admin</h1>
-    <nav class="nav">
-      <a href="license-admin.php">Licenses</a>
-      <a href="rollout-admin.php" class="active">Rollout</a>
-      <a href="admin.php">Google Admin</a>
-    </nav>
+<?php $initials = strtoupper(substr($currentAdmin['username'], 0, 2)); ?>
+<nav class="nav-bar">
+  <div class="nav-sections">
+    <a href="license-admin.php" class="nav-section-tab active">Self-Hosted</a>
+    <div class="nav-divider-v"></div>
+    <a href="saas-admin.php" class="nav-section-tab">SaaS</a>
   </div>
+  <div class="nav-right">
+    <a href="audit-log.php">Audit Log</a>
+    <a href="admins.php">Manage Admins</a>
+    <div class="avatar-wrap">
+      <button class="avatar-btn" id="avatar-btn" onclick="toggleAvatar()" type="button"><?= h($initials) ?></button>
+      <div class="avatar-menu" id="avatar-menu">
+        <div class="avatar-menu-avatar"><?= h($initials) ?></div>
+        <div class="avatar-menu-name"><?= h($currentAdmin['username']) ?></div>
+        <a href="logout.php" class="avatar-menu-logout">Logout</a>
+      </div>
+    </div>
+  </div>
+</nav>
+<nav class="nav-sub-bar">
+  <a href="license-admin.php">Licenses</a>
+  <a href="rollout-admin.php" class="active">Rollout</a>
+  <a href="admin.php">Google Admin</a>
+</nav>
+<div class="wrap">
+  <div class="page-header"><h1>WikiHub — Rollout Admin</h1></div>
   <p class="sub">Manage which version each install receives on its next update check.</p>
 
   <?php if ($flash): ?>
   <div class="flash-<?= h($flash['type']) ?>"><?= h($flash['msg']) ?></div>
   <?php endif; ?>
 
-  <!-- ── Current State ──────────────────────────────────────────────── -->
+  <!-- ── Current State ────────────────────────────────────────────────── -->
   <div class="card">
     <h2>Current Channel Versions</h2>
     <div style="display:flex;gap:2rem;flex-wrap:wrap;">
@@ -325,10 +319,11 @@ input[type=text]:focus { border-color: #6366f1; box-shadow: 0 0 0 2px #e0e7ff; }
     </div>
   </div>
 
-  <!-- ── Set Default Channel ───────────────────────────────────────── -->
+  <!-- ── Set Default Channel ──────────────────────────────────────────── -->
   <div class="card">
     <h2>Set Default Channel</h2>
     <form method="post">
+      <input type="hidden" name="csrf_token" value="<?= h($csrfToken) ?>">
       <input type="hidden" name="action" value="set_default">
       <div class="row">
         <div>
@@ -342,10 +337,11 @@ input[type=text]:focus { border-color: #6366f1; box-shadow: 0 0 0 2px #e0e7ff; }
     </form>
   </div>
 
-  <!-- ── Set Early Access Channel ─────────────────────────────────── -->
+  <!-- ── Set Early Access Channel ─────────────────────────────────────── -->
   <div class="card">
     <h2>Set Early Access Channel</h2>
     <form method="post">
+      <input type="hidden" name="csrf_token" value="<?= h($csrfToken) ?>">
       <input type="hidden" name="action" value="set_early_access">
       <div class="row">
         <div>
@@ -359,7 +355,7 @@ input[type=text]:focus { border-color: #6366f1; box-shadow: 0 0 0 2px #e0e7ff; }
     </form>
   </div>
 
-  <!-- ── Early Access Keys ─────────────────────────────────────────── -->
+  <!-- ── Early Access Keys ─────────────────────────────────────────────── -->
   <div class="card">
     <h2>Early Access License Keys</h2>
 
@@ -378,6 +374,7 @@ input[type=text]:focus { border-color: #6366f1; box-shadow: 0 0 0 2px #e0e7ff; }
             <?php endif; ?>
           </span>
           <form method="post" style="margin:0">
+            <input type="hidden" name="csrf_token" value="<?= h($csrfToken) ?>">
             <input type="hidden" name="action" value="remove_early_key">
             <input type="hidden" name="key" value="<?= h($k) ?>">
             <button type="submit" class="btn btn-danger" style="padding:.25rem .7rem;font-size:.75rem"
@@ -396,8 +393,7 @@ input[type=text]:focus { border-color: #6366f1; box-shadow: 0 0 0 2px #e0e7ff; }
       <div class="row">
         <div>
           <label for="srch-email">Customer Email</label>
-          <input type="text" id="srch-email"
-                 placeholder="customer@example.com" style="width:260px">
+          <input type="text" id="srch-email" placeholder="customer@example.com" style="width:260px">
         </div>
         <button type="button" class="btn btn-primary" onclick="searchByEmail()">Search</button>
         <a href="#" id="srch-clear"
@@ -413,6 +409,7 @@ input[type=text]:focus { border-color: #6366f1; box-shadow: 0 0 0 2px #e0e7ff; }
         Add by License Key
       </p>
       <form method="post">
+        <input type="hidden" name="csrf_token" value="<?= h($csrfToken) ?>">
         <input type="hidden" name="action" value="add_early_key">
         <div class="row">
           <div>
@@ -425,7 +422,7 @@ input[type=text]:focus { border-color: #6366f1; box-shadow: 0 0 0 2px #e0e7ff; }
     </div>
   </div>
 
-  <!-- ── Roll Out to Everyone ───────────────────────────────────────── -->
+  <!-- ── Roll Out to Everyone ──────────────────────────────────────────── -->
   <div class="card">
     <h2>Roll Out to Everyone</h2>
     <div class="rollout-box">
@@ -438,6 +435,7 @@ input[type=text]:focus { border-color: #6366f1; box-shadow: 0 0 0 2px #e0e7ff; }
       <div class="warn-box">Default channel is already at v<?= h($latestRelease) ?>. No change needed.</div>
       <?php else: ?>
       <form method="post" onsubmit="return confirm('Set default channel to v<?= h($latestRelease) ?> for all installs?')">
+        <input type="hidden" name="csrf_token" value="<?= h($csrfToken) ?>">
         <input type="hidden" name="action" value="rollout_everyone">
         <button type="submit" class="btn btn-success">Roll Out v<?= h($latestRelease) ?> to Everyone</button>
       </form>
@@ -448,10 +446,6 @@ input[type=text]:focus { border-color: #6366f1; box-shadow: 0 0 0 2px #e0e7ff; }
       <pre style="background:#fef3c7;border:1px solid #fde68a;border-radius:6px;padding:.75rem 1rem;
                   font-size:.82rem;margin-top:.6rem;color:#78350f;overflow-x:auto">git tag v1.0.0
 git push --tags</pre>
-      <p style="font-size:.78rem;color:#92400e;margin-top:.5rem">
-        GitHub Actions will build and publish the release automatically.
-        This section will show the rollout button once the first release exists.
-      </p>
       <?php else: ?>
       <p style="color:#9a3412">Could not fetch latest release from GitHub. Check your connection.</p>
       <?php endif; ?>
@@ -460,6 +454,7 @@ git push --tags</pre>
 
 </div>
 <script>
+const CSRF_TOKEN = '<?= h($csrfToken) ?>';
 function searchByEmail() {
   var email = document.getElementById('srch-email').value.trim();
   var out   = document.getElementById('srch-results');
@@ -482,11 +477,12 @@ function searchByEmail() {
 
       var html = '';
       results.forEach(function(r) {
-        var inEA = earlyKeys.indexOf(r.key) !== -1;
+        var inEA  = earlyKeys.indexOf(r.key) !== -1;
         var color = r.status.toLowerCase() === 'active' ? '#15803d' : '#b91c1c';
         var action = inEA
           ? '<span style="font-size:.78rem;color:#15803d;font-weight:700">Already in early access</span>'
           : '<form method="post" style="margin:0">'
+              + '<input type="hidden" name="csrf_token" value="' + escHtml(CSRF_TOKEN) + '">'
               + '<input type="hidden" name="action" value="add_early_key">'
               + '<input type="hidden" name="key" value="' + escHtml(r.key) + '">'
               + '<button type="submit" class="btn btn-primary" style="font-size:.8rem;padding:.3rem .8rem">'
@@ -520,14 +516,21 @@ function clearSearch() {
 
 function escHtml(s) {
   return String(s)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
 document.getElementById('srch-email').addEventListener('keydown', function(e) {
   if (e.key === 'Enter') { e.preventDefault(); searchByEmail(); }
+});
+function toggleAvatar() {
+  const m = document.getElementById('avatar-menu');
+  m.style.display = m.style.display === 'block' ? 'none' : 'block';
+}
+document.addEventListener('click', function(e) {
+  const btn = document.getElementById('avatar-btn');
+  const menu = document.getElementById('avatar-menu');
+  if (btn && !btn.contains(e.target)) menu.style.display = 'none';
 });
 </script>
 </body>

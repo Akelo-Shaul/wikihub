@@ -12,6 +12,10 @@ define('NOTIFY_EMAIL', 'brian@wpfoss.com');
 define('DOMAINS_FILE', dirname(__DIR__) . '/domains.json');
 define('ZEPTOMAIL_KEY', 'wSsVR61y+R+iX/x+yjX+cu9pzFtUA1P2E04s0VGn4n75SPjK98c8xEXKUAGvSPNNRWJvFTcVorp4yx9UhDtb3IwpzA5WDyiF9mqRe1U4J3x17qnvhDzJX25VkROOKokMxgxonmhoFMxu');
 
+// Keep running even if install.php closes the connection early (3s curl timeout)
+ignore_user_abort(true);
+set_time_limit(30);
+
 header('Content-Type: application/json');
 header('Access-Control-Allow-Origin: *');
 header('Access-Control-Allow-Methods: POST, OPTIONS');
@@ -43,7 +47,10 @@ if (!$alreadyExists) {
         'registered_at' => date('c'),
         'approved'      => false,
     ];
-    file_put_contents(DOMAINS_FILE, json_encode($domains, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+    $written = file_put_contents(DOMAINS_FILE, json_encode($domains, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+    if ($written === false) {
+        error_log('register.php: failed to write ' . DOMAINS_FILE);
+    }
 
     // Notify via ZeptoMail
     $payload = json_encode([

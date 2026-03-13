@@ -30,7 +30,7 @@ export default function OrgSettingsPage() {
     const [dupOpen, setDupOpen] = useState(false);
 
     useEffect(() => {
-        if (!isAdmin) { navigate("/dashboard"); return; }
+        if (!isAdmin) { navigate("/wiki_hub"); return; }
         if (!orgId) return;
 
         adminApi.getOrgStats(orgId)
@@ -69,7 +69,7 @@ export default function OrgSettingsPage() {
         try {
             await adminApi.transferAdmin(parseInt(transferTarget, 10));
             showToast("Admin role transferred successfully", "success");
-            navigate("/dashboard");
+            navigate("/wiki_hub");
         } catch (err) {
             showToast(err.message, "error");
         } finally {
@@ -84,7 +84,7 @@ export default function OrgSettingsPage() {
                 {/* Header */}
                 <div className="flex items-center gap-4">
                     <button
-                        onClick={() => navigate("/dashboard")}
+                        onClick={() => navigate("/wiki_hub")}
                         className="p-2 bg-white border border-gray-200 rounded-lg text-gray-400 hover:text-gray-600 shadow-sm"
                     >
                         <FiArrowLeft size={20} />

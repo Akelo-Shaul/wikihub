@@ -4,6 +4,9 @@ The relay is a tiny PHP service hosted at `https://oauth.wpfoss.com` that holds 
 OAuth credentials on behalf of all WikiHub installations. WikiHub instances never need their
 own `client_secret` — they route token exchanges through this relay.
 
+The relay also handles license management, payment processing (Stripe), software version
+rollout, and a full admin portal protected by session-based login.
+
 ---
 
 ## Section 1 — Google Cloud Console
@@ -97,89 +100,135 @@ If you ever rotate these, update both constants in `relay.php` and re-upload it.
 
 ---
 
-## Section 3 — Generate the Admin Password
+## Section 3 — Create the MySQL Database
 
-`admin.php` is protected by PHP-level Basic Authentication. When you visit it, your browser
-shows a **native pop-up dialog** asking for a username and password. There is no custom login
-page — it's built into the browser. The credentials are stored in a `.htpasswd` file uploaded
-alongside the other relay files.
+The relay admin portal and license system require a MySQL database.
 
-> **Note:** No Apache configuration is required. `admin.php` reads `.htpasswd` directly — it
-> works regardless of the host's `AllowOverride` settings.
+### 3.1 Create a database in Hostinger hPanel
 
-### Choosing your credentials
-- **Username:** `bryan` (or any username you prefer)
-- **Password:** choose a strong password now — write it down in your password manager
+1. In hPanel, go to **Databases → MySQL Databases**.
+2. Click **Create a new MySQL database**.
+3. Choose a database name, username, and strong password — note all three down.
+4. Click **Create** — Hostinger creates both the DB and the DB user simultaneously.
 
-### Generating `.htpasswd` (Windows — no software needed)
+Note your credentials (you'll need them in Section 4 and when running setup):
 
-**Option A — Online generator (easiest):**
-1. Go to [bcrypt-generator.com](https://bcrypt-generator.com/)
-2. Enter your password, cost factor `12` → click **Generate**
-3. Copy the generated `$2y$12$...` hash
-4. Create a plain text file named `.htpasswd` with exactly this content:
-   ```
-   bryan:$2y$12$PASTE_YOUR_HASH_HERE
-   ```
-5. Save the file — you'll upload it in Section 4.
-
-**Option B — PowerShell (if PHP is installed locally):**
-```powershell
-php -r "echo 'bryan:' . password_hash('YourPasswordHere', PASSWORD_BCRYPT) . PHP_EOL;" > relay\.htpasswd
+```
+DB_HOST     = localhost
+DB_NAME     = u123456_yourdb
+DB_USER     = u123456_youruser
+DB_PASS     = (your chosen password)
 ```
 
 ---
 
 ## Section 4 — Deploy Relay Files
 
-Upload the following files from the `relay/` folder to the document root of `oauth.wpfoss.com`
-via **Hostinger File Manager** or **FTP**:
+Run `build.ps1` from the project root — it produces `deploy-relay.zip`. Extract that ZIP directly
+into the `public_html/` folder of `oauth.wpfoss.com` via **Hostinger File Manager**.
 
-The easiest method is to run `build.ps1` from the project root — it produces `deploy-relay.zip`
-which you extract directly into `public_html/` via Hostinger File Manager.
+The ZIP contains these files:
 
-| Local file                | Purpose                                                   | Access     |
-|---------------------------|-----------------------------------------------------------|------------|
-| `relay.php`               | Google OAuth token exchange proxy                         | Public     |
-| `register.php`            | Logs new WikiHub installs                                 | Public     |
-| `validate-license.php`    | Validates license key + token + fingerprint via Keygen    | Public     |
-| `version.php`             | Returns version info per rollout channel                  | Public     |
-| `license-create.php`      | Creates Keygen licenses and per-license tokens            | Basic Auth |
-| `license-admin.php`       | Issue / suspend / reactivate / revoke licenses            | Basic Auth |
-| `rollout-admin.php`       | Manage release channels and early access list             | Basic Auth |
-| `admin.php`               | Manage Google OAuth authorized domains                    | Basic Auth |
-| `.htaccess`               | Blocks JSON data files from HTTP                          | —          |
-| `.htpasswd`               | Admin credentials (never in git or ZIP — create manually) | —          |
+| File                        | Purpose                                                   | Access          |
+|-----------------------------|-----------------------------------------------------------|-----------------|
+| `relay.php`                 | Google OAuth token exchange proxy                         | Public          |
+| `register.php`              | Logs new WikiHub installs, emails Brian                   | Public          |
+| `validate-license.php`      | Validates license key + token + fingerprint               | Public          |
+| `version.php`               | Returns version info per rollout channel                  | Public          |
+| `relay-setup.php`           | One-time installer — creates DB tables + first admin      | Public (one-time) |
+| `admin-login.php`           | Session login form for the admin portal                   | Public          |
+| `auth-check.php`            | Shared session auth guard (included by all admin pages)   | Internal        |
+| `logout.php`                | Destroys admin session                                    | Session         |
+| `admin.php`                 | Manage Google OAuth authorized domains                    | Session         |
+| `license-admin.php`         | Issue / suspend / reactivate / revoke / deactivate licenses | Session       |
+| `license-create.php`        | Internal license creation helper (called by webhook)      | Session         |
+| `license-helpers.php`       | Shared license + email functions (used by webhooks)       | Internal        |
+| `rollout-admin.php`         | Manage release channels and early access list             | Session         |
+| `audit-log.php`             | View full admin action history                            | Session         |
+| `admins.php`                | Add / enable / disable / reset-password admin accounts    | Session         |
+| `buy.php`                   | Purchase landing page (relay copy, not used)              | Public          |
+| `create-checkout-session.php` | Stripe Checkout session creator                         | Public          |
+| `stripe-webhook.php`        | Stripe payment webhook — auto-issues licenses             | Public (Stripe) |
+| `mpesa-stk.php`             | M-Pesa STK Push initiator (called from wikihub/buy.php)  | Public (CORS)   |
+| `mpesa-callback.php`        | M-Pesa payment callback from Daraja — issues license      | Public (Daraja) |
+| `mpesa-status.php`          | M-Pesa payment status polling endpoint                    | Public (CORS)   |
+| `purchase-success.php`      | Post-payment success page                                 | Public          |
+| `purchase-cancel.php`       | Post-payment cancel page                                  | Public          |
+| `payments-config.php`       | Stripe + M-Pesa keys + email config (edit on server, never commit) | Internal |
+| `resend-api.php`            | Resend.com email helper                                   | Internal        |
+| `resend.php`                | Resend license key by email                               | Public          |
+| `.htaccess`                 | Blocks `db-config.php` and `payments-config.php` from HTTP | -              |
+
+**Do NOT upload:**
+- `setup-relay.md` / `RELAY_ADMIN_GUIDE.md` — documentation only
+- `db-config.php` — created automatically by `relay-setup.php` on the server
 
 **Create `rollout.json` manually on first deploy** via File Manager → New File in `public_html/`:
 ```json
 {"channels":{"default":"1.0.0","early_access":"1.0.0"},"early_access_keys":[]}
 ```
 
-**Do NOT upload:**
-- `setup-relay.md` / `RELAY_ADMIN_GUIDE.md` — documentation only
-- `rollout.json` — create manually (above)
-- `domains.json` — auto-created by `register.php`
-- `version-cache.json` — auto-created by `version.php`
+**Edit `payments-config.php` on the server** — open the uploaded file in File Manager and fill in
+your Stripe keys and email credentials before going live.
 
 ---
 
-## Section 5 — Admin Pages Overview
+## Section 5 — First-Time Setup via relay-setup.php
 
-All three admin pages share the same Basic Auth credentials from `.htpasswd` and have a
-**navigation bar** in the top-right so you can switch between them without retyping the URL.
+`relay-setup.php` is a one-time web installer that:
+- Creates all 5 required database tables (`admins`, `licenses`, `machines`, `audit_log`, `mpesa_payments`)
+- Creates your first admin account
+- Writes `db-config.php` on the server (never in the ZIP or git)
+- Displays a confirmation then self-deletes
+
+### Run the installer
+
+1. Open `https://oauth.wpfoss.com/relay-setup.php` in your browser.
+2. Fill in:
+   - **DB Host** — `localhost` (usually)
+   - **DB Name** — the database name from Section 3
+   - **DB User** — the database username from Section 3
+   - **DB Password** — the database password from Section 3
+   - **Admin Username** — e.g. `brian`
+   - **Admin Email** — `brian@wpfoss.com`
+   - **Admin Password** — at least 8 characters (save it in your password manager)
+3. Click **Run Setup**.
+4. On success: "Setup complete! relay-setup.php has been deleted." is shown.
+5. Navigate to `https://oauth.wpfoss.com/admin-login.php` and log in with the credentials you just set.
+
+> **If you need to re-run setup** (e.g. after clearing the database): re-upload `relay-setup.php`
+> from the ZIP and visit it again. It checks if tables already exist and skips creation safely.
+
+> **To reset all data** (clear DB without dropping tables), run this in phpMyAdmin → SQL tab,
+> with the **"Enable foreign key checks"** checkbox **unchecked**:
+> ```sql
+> SET FOREIGN_KEY_CHECKS = 0; TRUNCATE TABLE audit_log; TRUNCATE TABLE mpesa_payments; TRUNCATE TABLE machines; TRUNCATE TABLE licenses; TRUNCATE TABLE admins; SET FOREIGN_KEY_CHECKS = 1;
+> ```
+> Run it as a single line so the FK check disable applies to all statements.
+> Then re-upload and re-run `relay-setup.php` to create your first admin.
+
+---
+
+## Section 6 — Admin Portal Overview
+
+All admin pages share the same session login. Sign in at `https://oauth.wpfoss.com/admin-login.php`.
 
 | Page | URL | Purpose |
 |---|---|---|
-| License Admin | `https://oauth.wpfoss.com/license-admin.php` | Issue, suspend, revoke licenses. Manage machines. |
+| Google Admin  | `https://oauth.wpfoss.com/admin.php` | View and approve WikiHub domain registrations for Google OAuth |
+| License Admin | `https://oauth.wpfoss.com/license-admin.php` | Issue, suspend, reactivate, revoke licenses. Deactivate machines. |
 | Rollout Admin | `https://oauth.wpfoss.com/rollout-admin.php` | Set version channels. Add/remove early access keys. Roll out to everyone. |
-| Google Admin  | `https://oauth.wpfoss.com/admin.php` | View and approve WikiHub domain registrations for Google OAuth. |
+| Audit Log     | `https://oauth.wpfoss.com/audit-log.php` | View paginated log of all admin actions with filter |
+| Manage Admins | `https://oauth.wpfoss.com/admins.php` | Add admins, enable/disable accounts, reset passwords |
+
+The navigation bar at the top of every page lets you switch between them without re-logging in.
+Your avatar (initials) in the top-right opens a menu with your name and Logout.
 
 See `RELAY_ADMIN_GUIDE.md` for detailed usage of each page.
 
 ---
 
-## Section 6 — Test the Relay
+## Section 7 — Test the Relay
 
 Open PowerShell and run these tests (or use curl if installed):
 
@@ -197,19 +246,19 @@ Invoke-RestMethod -Uri "https://oauth.wpfoss.com/register.php" `
   -Method POST -ContentType "application/json" `
   -Body '{"domain":"https://test.example.com"}' | ConvertTo-Json
 # Expected: { "ok": true }
-# Also check your email — you should receive a registration notification.
+# Also check your email -- you should receive a registration notification.
 ```
 
-**Test 3 — Admin page** (expect browser password prompt):
+**Test 3 — Admin login**:
 ```
-Open in browser: https://oauth.wpfoss.com/admin.php
-Enter username: brian  |  password: (what you set in Section 3)
-You should see the admin dashboard with the test.example.com domain listed as Pending.
+Open in browser: https://oauth.wpfoss.com/admin-login.php
+Enter the credentials you set in relay-setup.php.
+You should reach the Google Admin dashboard showing test.example.com as Pending.
 ```
 
 ---
 
-## Section 7 — Adding a New WikiHub Install
+## Section 8 — Adding a New WikiHub Install
 
 When someone installs WikiHub using your shared `client_id`, the installer automatically
 calls `register.php`, which:
@@ -225,17 +274,22 @@ calls `register.php`, which:
 
 ---
 
-## Section 8 — Maintenance
+## Section 9 — Maintenance
 
 | Task | When | How |
 |------|------|-----|
 | Rotate Google client secret | If compromised | Create new secret in Google Console, update `relay.php`, re-upload |
-| Reset admin password | If forgotten | Delete `.htpasswd` from server, generate new one, re-upload |
-| Keep OAuth client alive | Every 6 months | Google auto-deletes OAuth clients with no activity — ensure one install stays active |
-| Add new domains | Each new install | See Section 7 |
-| View all registered installs | Anytime | Visit `https://oauth.wpfoss.com/admin.php` |
-| Issue a new license | Per new customer | Visit `https://oauth.wpfoss.com/license-admin.php` → Issue New License |
+| Reset admin password | If forgotten | Log in as another admin → `admins.php` → Reset Password. Or: clear DB, re-run `relay-setup.php` |
+| Add another admin | Anytime | `admins.php` → Add Admin Account |
+| Keep OAuth client alive | Every 6 months | Google auto-deletes OAuth clients with no activity -- ensure one install stays active |
+| Add new domains | Each new install | See Section 8 |
+| View all registered installs | Anytime | `https://oauth.wpfoss.com/admin.php` |
+| Issue a new license | Per new customer | `license-admin.php` → Issue New License |
 | Revoke a license | If customer cancels | `license-admin.php` → find license → Revoke |
 | Migrate a customer to new server | Customer server change | `license-admin.php` → Deactivate old machine → Send Migration Email |
 | Roll out a new version | After publishing a release tag | `rollout-admin.php` → Set Early Access → wait → Roll Out to Everyone |
-| Update relay files | When relay code changes | Run `build.ps1`, extract `deploy-relay.zip` to `public_html/` — `.htpasswd` and `rollout.json` are preserved (not in ZIP) |
+| View admin audit trail | Compliance / troubleshooting | `audit-log.php` → filter by action, admin, or email |
+| Update Stripe to live | Before going live | See `payment-setup.md` Section 1.5 — update `payments-config.php` on server with live keys |
+| Update M-Pesa to live | After Safaricom approves paybill | See `payment-setup.md` Section 2.6 — set `MPESA_ENV=live`, update shortcode + passkey in `payments-config.php` |
+| View M-Pesa payment records | Troubleshooting / reconciliation | phpMyAdmin → `mpesa_payments` table; filter by status (pending/paid/failed/cancelled) |
+| Update relay files | When relay code changes | Run `build.ps1`, extract `deploy-relay.zip` to `public_html/` -- `db-config.php`, `payments-config.php`, and `rollout.json` are preserved (not in ZIP) |

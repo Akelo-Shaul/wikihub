@@ -8,6 +8,10 @@
 php-server/vendor/
 php-server/.env
 
+# ── Relay server (oauth.wpfoss.com) — sensitive/generated files ───────────────
+relay/db-config.php
+relay/payments-config.php
+
 # ── React frontend ────────────────────────────────────────────
 document-management/node_modules/
 document-management/build/

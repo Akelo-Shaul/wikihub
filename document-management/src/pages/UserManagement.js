@@ -37,7 +37,7 @@ export default function UserManagement() {
 
     useEffect(() => {
         if (!isAdmin) {
-            navigate("/dashboard");
+            navigate("/wiki_hub");
             return;
         }
         fetchUsers();
@@ -285,7 +285,7 @@ export default function UserManagement() {
                     <div className="flex items-center justify-between">
                         <div className="flex items-center gap-4">
                             <button
-                                onClick={() => navigate("/dashboard")}
+                                onClick={() => navigate("/wiki_hub")}
                                 className="p-2 hover:bg-white rounded-full transition-colors"
                             >
                                 <FiArrowLeft size={20} />

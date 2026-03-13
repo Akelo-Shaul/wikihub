@@ -8,7 +8,7 @@ export default function PublicRoute({ children }) {
   if (loading) return null;
 
   if (isAuthenticated) {
-    return <Navigate to="/dashboard" replace />;
+    return <Navigate to="/wiki_hub" replace />;
   }
 
   return children;

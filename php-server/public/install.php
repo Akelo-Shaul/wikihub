@@ -93,6 +93,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'valid
                 'key'         => $licKey,
                 'token'       => $licToken,
                 'fingerprint' => $fingerprint,
+                'domain'      => $post['app_url'] ?? '',
             ]),
             CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
             CURLOPT_TIMEOUT    => 15,
@@ -204,7 +205,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'insta
                     throw new RuntimeException('Could not read schema file at: ' . SCHEMA_PATH);
                 }
 
-                // Strip -- line comments BEFORE splitting on ';'
+                // Strip /* ... */ block comments (multiline) then -- line comments
+                $sql = preg_replace('/\/\*.*?\*\//s', '', $sql);
                 $sql = preg_replace('/--[^\n]*/', '', $sql);
 
                 $pdo->exec('SET FOREIGN_KEY_CHECKS = 0');

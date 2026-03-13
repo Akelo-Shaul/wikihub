@@ -4,6 +4,7 @@
 namespace App\Controllers;
 
 use App\Version;
+use App\Middleware\AuthMiddleware;
 
 class SystemController
 {
@@ -156,13 +157,7 @@ class SystemController
 
     private function requireOwner(): void
     {
-        $auth = new AuthController();
-        $user = $auth->requireAuth();
-        if (!in_array('ROLE_OWNER', $user['roles'] ?? [], true)) {
-            http_response_code(403);
-            echo json_encode(['error' => 'Owner access required.']);
-            exit;
-        }
+        AuthMiddleware::requireOwner();
     }
 
     private function applyPhpUpdate(string $zipPath): array

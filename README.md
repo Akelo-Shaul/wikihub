@@ -24,9 +24,10 @@ two-factor authentication, and a built-in licensing and auto-update system.
 9. [Phase 7 — Licensing System (Keygen.sh + Relay)](#9-phase-7--licensing-system-keygensh--relay)
 10. [Phase 8 — Versioning, Auto-Update & Distribution](#10-phase-8--versioning-auto-update--distribution)
 11. [Phase 9 — Obfuscation & Build Pipeline](#11-phase-9--obfuscation--build-pipeline)
-12. [External Tools & Services](#12-external-tools--services)
-13. [Deployment (Hostinger)](#13-deployment-hostinger)
-14. [Current Architecture Diagram](#14-current-architecture-diagram)
+12. [Phase 10 — Payment System (Stripe)](#12-phase-10--payment-system-stripe)
+13. [External Tools & Services](#13-external-tools--services)
+14. [Deployment (Hostinger)](#14-deployment-hostinger)
+15. [Current Architecture Diagram](#15-current-architecture-diagram)
 
 ---
 
@@ -79,11 +80,27 @@ Application/
 │   ├── register.php          # Public — logs new installs
 │   ├── relay.php             # Google OAuth relay
 │   ├── admin.php             # Google credentials admin
+│   ├── create-checkout-session.php  # Payment — creates Stripe checkout session
+│   ├── stripe-webhook.php    # Payment — Stripe signed webhook, issues licenses
+│   ├── resend-api.php        # Payment — JSON API for license email resend
+│   ├── payments-config.php   # Payment — Stripe + Keygen + ZeptoMail credentials
+│   ├── logout.php            # Clears browser Basic Auth credentials
 │   └── .htaccess             # Blocks JSON data files from HTTP access
+│
+├── wikihub/                  # PHP pages deployed to wpfoss.ke/wikihub/
+│   ├── index.php             # WikiHub product landing page
+│   ├── buy.php               # Purchase form (posts to create-checkout-session.php)
+│   ├── purchase-success.php  # Post-payment thank-you page
+│   ├── purchase-cancel.php   # Stripe cancel redirect page
+│   └── resend.php            # License email resend form
 │
 ├── .github/workflows/
 │   └── release.yml           # GitHub Actions: tag -> build -> publish to wikihub-releases
 ├── build.ps1                 # Windows build script: React + PHP + obfuscation -> ZIPs
+├── CLIENT_SETUP_GUIDE.md     # Full owner setup guide: purchase → install → usage
+├── OWNER_GUIDE.md            # Owner/Admin guide for WikiHub application features
+├── USER_GUIDE.md             # Regular user guide
+├── OAUTH_ADMIN_GUIDE.md      # Relay admin guide (Brian — oauth.wpfoss.com)
 └── CHANGELOG.md              # Version history
 ```
 
@@ -592,7 +609,8 @@ Produces:
 | Output | Contents | Deploy to |
 |---|---|---|
 | `deploy.zip` | React build + PHP backend (obfuscated src) + vendor | `public_html/` on customer server |
-| `deploy-relay.zip` | All relay PHP files flat | `public_html/` on `your-relay-domain.com` |
+| `deploy-relay.zip` | All relay PHP files flat (incl. payment files) | `public_html/` on `oauth.wpfoss.com` |
+| `deploy-wikihub.zip` | All wikihub/ purchase pages | `public_html/wikihub/` on `wpfoss.ke` |
 
 **Why `.NET ZipArchive` instead of `Compress-Archive`:**
 Windows `Compress-Archive` writes ZIP entries using backslash paths (`vendor\phpmailer\phpmailer\SMTP.php`). When extracted on Linux, these become literal flat filenames instead of a directory tree, which breaks PHP's Composer autoloader entirely. The script uses `.NET ZipArchive` directly and forces forward-slash paths in all entry names.
@@ -604,7 +622,83 @@ Windows `Compress-Archive` writes ZIP entries using backslash paths (`vendor\php
 
 ---
 
-## 12. External Tools & Services
+## 12. Phase 10 — Payment System (Stripe)
+
+WikiHub became available for self-service purchase via a Stripe-powered checkout flow at `https://wpfoss.ke/wikihub/`.
+
+### Architecture decision — two-domain separation
+
+The purchase flow is split to keep secrets off the customer-facing site:
+
+| Domain | Role | Secrets |
+|---|---|---|
+| `wpfoss.ke/wikihub/` | Customer-facing UI — landing page, buy form, success/cancel/resend pages | None |
+| `oauth.wpfoss.com/` | All backend logic — Stripe API, Keygen, ZeptoMail | Stripe keys, Keygen token, ZeptoMail key |
+
+### Purchase flow
+
+```
+Customer visits wpfoss.ke/wikihub/
+      ↓
+buy.php — email input form (HTML POST, no JS required)
+      ↓ POST
+oauth.wpfoss.com/create-checkout-session.php
+      ↓ Stripe API creates session, redirect to Stripe
+Stripe hosted checkout page
+      ↓ payment complete
+wpfoss.ke/wikihub/purchase-success.php
+                                   ↓ (async, Stripe → relay)
+                    stripe-webhook.php (signed, validated)
+                          → Keygen: create license + token
+                          → purchases.json: append record
+                          → ZeptoMail: email customer key + token
+                          → ZeptoMail: notify brian@wpfoss.com
+```
+
+### Files added
+
+| File | Purpose |
+|---|---|
+| `relay/payments-config.php` | Central config: Stripe keys, Keygen IDs, ZeptoMail key, pricing |
+| `relay/create-checkout-session.php` | Creates Stripe Checkout Session with `price_data` (no Price ID needed) |
+| `relay/stripe-webhook.php` | Validates Stripe signature, handles `checkout.session.completed`, issues license |
+| `relay/resend-api.php` | JSON endpoint for license email resend; CORS-restricted to `wpfoss.ke` |
+| `relay/logout.php` | Returns 401 to clear browser Basic Auth credentials |
+| `wikihub/index.php` | Product landing page with pricing and CTA |
+| `wikihub/buy.php` | Email form that posts to `create-checkout-session.php` |
+| `wikihub/purchase-success.php` | Post-payment confirmation with 4-step onboarding instructions |
+| `wikihub/purchase-cancel.php` | Stripe cancel redirect page |
+| `wikihub/resend.php` | Fetch-based form that calls `resend-api.php` |
+
+### Currency note — KES in Stripe
+
+KES (Kenyan Shilling) is **not a zero-decimal currency**. Stripe uses 100 subdivisions:
+- KES 100 = `10000` units in the Stripe API (same pattern as USD cents)
+- Stripe minimum: approximately KES 65 to meet the $0.50 USD floor
+- Config: `STRIPE_AMOUNT = 10000` for KES 100 test price
+
+### Stripe account setup performed
+
+1. Created Stripe account at [stripe.com](https://stripe.com)
+2. Created test product with `price_data` inline (no static Price ID — price passed per session)
+3. Created webhook endpoint: `https://oauth.wpfoss.com/stripe-webhook.php`
+   - Event: `checkout.session.completed`
+4. Copied webhook signing secret → `STRIPE_WEBHOOK_SECRET` in `payments-config.php`
+5. Test mode active (`sk_test_...`) — ready to switch to live keys when Stripe account verified
+
+### Build pipeline additions
+
+`build.ps1` now produces three ZIPs:
+
+| Output | Contents | Deploy to |
+|---|---|---|
+| `deploy.zip` | React build + PHP backend (obfuscated) + vendor | `public_html/` on customer server |
+| `deploy-relay.zip` | All relay PHP files (incl. payment files) | `public_html/` on `oauth.wpfoss.com` |
+| `deploy-wikihub.zip` | All wikihub/ PHP pages | `public_html/wikihub/` on `wpfoss.ke` |
+
+---
+
+## 13. External Tools & Services
 
 ### Laragon (Local Development)
 
@@ -647,6 +741,15 @@ Windows `Compress-Archive` writes ZIP entries using backslash paths (`vendor\php
 - **Integration**: Direct `curl` POST to `https://api.zeptomail.com/v1.1/email` with Bearer token
 - **Key stored**: `ZEPTOMAIL_KEY` constant hardcoded in `license-admin.php`
 
+### Stripe (Payments)
+
+- **URL**: [dashboard.stripe.com](https://dashboard.stripe.com)
+- **Purpose**: Self-service WikiHub purchase checkout
+- **Integration**: `price_data` inline per session (no static Price ID) — `create-checkout-session.php` + `stripe-webhook.php`
+- **Currency**: KES — passes amount × 100 (KES 100 = `10000` units)
+- **Webhook**: `checkout.session.completed` → triggers license issuance
+- **Test mode active**: switch to live by updating `payments-config.php` (see `relay/STRIPE_IMPLEMENTATION.md`)
+
 ### Hostinger (Web Hosting)
 
 - **Panel**: [hpanel.hostinger.com](https://hpanel.hostinger.com)
@@ -665,7 +768,7 @@ Windows `Compress-Archive` writes ZIP entries using backslash paths (`vendor\php
 
 ---
 
-## 13. Deployment (Hostinger)
+## 14. Deployment (Hostinger)
 
 ### Customer server — `your-domain.com`
 
@@ -688,7 +791,7 @@ public_html/
     └── schema.sql      # Reference copy
 ```
 
-### Relay server — `your-relay-domain.com`
+### Relay server — `oauth.wpfoss.com`
 
 ```
 public_html/
@@ -700,10 +803,27 @@ public_html/
 ├── rollout-admin.php
 ├── version.php
 ├── register.php
-├── .htaccess               # Blocks rollout.json, version-cache.json, domains.json from HTTP
+├── create-checkout-session.php
+├── stripe-webhook.php
+├── resend-api.php
+├── payments-config.php
+├── logout.php
+├── .htaccess               # Blocks rollout.json, version-cache.json, domains.json, purchases.json from HTTP
 ├── .htpasswd               # Admin credentials (never in git or any ZIP)
 ├── rollout.json            # Channel config (created manually on first deploy)
+├── purchases.json          # Auto-created by stripe-webhook.php on first payment
 └── version-cache.json      # Auto-created by version.php
+```
+
+### WikiHub purchase pages — `wpfoss.ke/wikihub/`
+
+```
+public_html/wikihub/
+├── index.php               # Product landing page
+├── buy.php                 # Purchase email form
+├── purchase-success.php    # Post-payment thank-you page
+├── purchase-cancel.php     # Stripe cancel redirect
+└── resend.php              # License email resend
 ```
 
 ### First deploy of relay — manual steps
@@ -741,7 +861,7 @@ php -r "echo password_hash('your-admin-password', PASSWORD_BCRYPT) . PHP_EOL;"
 
 ---
 
-## 14. Current Architecture Diagram
+## 15. Current Architecture Diagram
 
 ```
 Customer browser
@@ -781,14 +901,36 @@ Google Apps Script (wikihub-dms-sync) <--> DriveService (PHP) <--> Google Drive 
                                                v
                                        WebhookController  <-  Drive change events
 
+Customer browser (purchase)
+       |
+       v
+wpfoss.ke/wikihub/buy.php
+       | HTML form POST
+       v
+oauth.wpfoss.com/create-checkout-session.php  ──> Stripe API (create session)
+                                                          |
+                                                          v
+                                                   Stripe Checkout
+                                                          |
+                                               +----------+----------+
+                                               |                     |
+                                               v                     v
+                             wpfoss.ke/wikihub/         oauth.wpfoss.com/stripe-webhook.php
+                             purchase-success.php              |
+                                                               +-> Keygen (create license)
+                                                               +-> ZeptoMail (email customer)
+                                                               +-> purchases.json (log)
+
          Brian's browser
                 |
                 v
   oauth.wpfoss.com/license-admin.php   (Basic Auth)
   oauth.wpfoss.com/rollout-admin.php   (Basic Auth)
+  oauth.wpfoss.com/admin.php           (Basic Auth)
                 |
                 +---> api.keygen.sh  (create, suspend, revoke, manage machines)
                 +---> api.zeptomail.com  (transactional emails to customers)
+                +---> console.cloud.google.com  (add authorized JavaScript origins)
 
 GitHub (Akelo-Shaul/wikihub)
        |  git tag v1.x.x && git push --tags
@@ -815,6 +957,7 @@ SystemController::applyUpdate()  (downloads and applies on customer request)
 |---|---|---|
 | v1.0.0 | 2026-01-01 | Initial WikiHub release — DMS, Google Drive sync, roles, 2FA, single-org, licensing, web installer |
 | v1.1.0 | 2026-03-06 | Auto-update system, category auto-numbering, rollout channels, machine management, AJAX email search, relay admin navigation |
+| v1.2.0 | 2026-03-09 | Stripe payment system — self-service purchase at wpfoss.ke/wikihub/, automated license issuance, license email resend, relay admin logout, build pipeline for 3 ZIPs |
 
 ---
 

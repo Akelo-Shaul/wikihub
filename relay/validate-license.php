@@ -1,25 +1,23 @@
 <?php
 /**
- * WikiHub License Validation Proxy
+ * WikiHub License Validation
  * Hosted at: https://oauth.wpfoss.com/validate-license.php
  *
  * Public endpoint — no auth required.
- * WikiHub installs POST here to validate a license key using the customer's
- * own per-license token. The admin KEYGEN_PRODUCT_TOKEN never leaves this server.
+ * WikiHub installs POST here every 24h to validate their license.
  *
- * On the first call for a new install: activates the machine fingerprint in
- * Keygen, then validates. On subsequent calls: validates the existing machine.
+ * On first call (install time): registers the machine fingerprint.
+ * On subsequent calls: confirms the fingerprint is still registered and license is active.
  *
- * POST { "key": "XXXX-XXXX-...", "token": "key/...", "fingerprint": "md5hash" }
+ * POST { "key": "XXXXXX-...", "token": "key/...", "fingerprint": "md5hash" }
  * → { "valid": true/false, "detail": "..." }
  */
 
-define('KEYGEN_ACCOUNT_ID', '5fab1a1d-d97d-4ab6-a32c-8cedfdf831ff');
+require_once __DIR__ . '/db-config.php';
 
 header('Content-Type: application/json');
 
-$origin = $_SERVER['HTTP_ORIGIN'] ?? '';
-header('Access-Control-Allow-Origin: ' . ($origin ?: '*'));
+header('Access-Control-Allow-Origin: *');
 header('Access-Control-Allow-Methods: POST, OPTIONS');
 header('Access-Control-Allow-Headers: Content-Type');
 
@@ -34,6 +32,7 @@ $body        = json_decode(file_get_contents('php://input'), true) ?? [];
 $key         = trim($body['key']         ?? '');
 $token       = trim($body['token']       ?? '');
 $fingerprint = trim($body['fingerprint'] ?? '');
+$domain      = trim($body['domain']      ?? '');
 
 if (!$key || !$token || !$fingerprint) {
     http_response_code(400);
@@ -41,92 +40,84 @@ if (!$key || !$token || !$fingerprint) {
     exit;
 }
 
-$accountUrl  = 'https://api.keygen.sh/v1/accounts/' . KEYGEN_ACCOUNT_ID;
-$validateUrl = $accountUrl . '/licenses/' . urlencode($key) . '/actions/validate';
+try {
+    $pdo = dbConnect();
 
-function keygenCall(string $method, string $url, string $token, ?array $payload = null): array
-{
-    $ch = curl_init($url);
-    $opts = [
-        CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_CUSTOMREQUEST  => $method,
-        CURLOPT_HTTPHEADER     => [
-            'Content-Type: application/vnd.api+json',
-            'Accept: application/vnd.api+json',
-            'Authorization: Bearer ' . $token,
-        ],
-        CURLOPT_TIMEOUT => 15,
-    ];
-    if ($payload !== null) {
-        $opts[CURLOPT_POSTFIELDS] = json_encode($payload);
-    }
-    curl_setopt_array($ch, $opts);
-    $res      = curl_exec($ch);
-    $curlErr  = curl_errno($ch);
-    $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-    curl_close($ch);
-    return [
-        'err'      => $curlErr,
-        'httpCode' => $httpCode,
-        'body'     => json_decode($res ?: '{}', true) ?? [],
-    ];
-}
+    // ── Look up license ────────────────────────────────────────────────────────
+    $stmt = $pdo->prepare(
+        'SELECT id, license_token, status FROM licenses WHERE license_key = ? LIMIT 1'
+    );
+    $stmt->execute([$key]);
+    $license = $stmt->fetch();
 
-// ── Step 1: Validate with fingerprint scope ────────────────────────────────────
-$r = keygenCall('POST', $validateUrl, $token, [
-    'meta' => ['scope' => ['fingerprint' => $fingerprint]],
-]);
-
-if ($r['err']) {
-    http_response_code(502);
-    echo json_encode(['valid' => false, 'detail' => 'License server unreachable']);
-    exit;
-}
-
-$meta   = $r['body']['meta'] ?? [];
-$valid  = ($meta['valid'] ?? false) === true;
-$detail = $meta['detail'] ?? '';
-$licId  = $r['body']['data']['id'] ?? '';
-
-// ── Step 2: Auto-activate machine on first install ─────────────────────────────
-// "not activated" in the detail means no machine exists yet for this fingerprint.
-if (!$valid && $licId && str_contains(strtolower($detail), 'not activated')) {
-
-    $act = keygenCall('POST', $accountUrl . '/machines', $token, [
-        'data' => [
-            'type'          => 'machines',
-            'attributes'    => ['fingerprint' => $fingerprint],
-            'relationships' => [
-                'license' => ['data' => ['type' => 'licenses', 'id' => $licId]],
-            ],
-        ],
-    ]);
-
-    $actErrCode = $act['body']['errors'][0]['code'] ?? '';
-
-    // 201 = activated for the first time
-    // 422 + MACHINE_ALREADY_ACTIVATED = already done (race condition / retry) — both OK
-    if ($act['err'] || ($act['httpCode'] >= 400 && $actErrCode !== 'MACHINE_ALREADY_ACTIVATED')) {
-        $errDetail = $act['body']['errors'][0]['detail'] ?? 'Failed to activate machine';
-        echo json_encode(['valid' => false, 'detail' => $errDetail]);
+    if (!$license) {
+        echo json_encode(['valid' => false, 'detail' => 'License key not found']);
         exit;
     }
 
-    // ── Step 3: Re-validate after activation ──────────────────────────────────
-    $r = keygenCall('POST', $validateUrl, $token, [
-        'meta' => ['scope' => ['fingerprint' => $fingerprint]],
-    ]);
-
-    if ($r['err']) {
-        http_response_code(502);
-        echo json_encode(['valid' => false, 'detail' => 'License server unreachable']);
+    // ── Verify token ───────────────────────────────────────────────────────────
+    if (!hash_equals($license['license_token'], $token)) {
+        echo json_encode(['valid' => false, 'detail' => 'Invalid license token']);
         exit;
     }
 
-    $meta   = $r['body']['meta'] ?? [];
-    $valid  = ($meta['valid'] ?? false) === true;
-    $detail = $meta['detail'] ?? '';
-}
+    // ── Check status ───────────────────────────────────────────────────────────
+    if ($license['status'] !== 'active') {
+        $detail = match($license['status']) {
+            'suspended' => 'License is suspended. Contact hello@wpfoss.com.',
+            'revoked'   => 'License has been revoked.',
+            default     => 'License is not active.',
+        };
+        echo json_encode(['valid' => false, 'detail' => $detail]);
+        exit;
+    }
 
-$detail = $detail ?: ($valid ? 'License is valid' : 'License validation failed');
-echo json_encode(['valid' => $valid, 'detail' => $detail]);
+    $licenseId = (int) $license['id'];
+
+    // ── Check if this fingerprint is already registered ────────────────────────
+    $stmt = $pdo->prepare(
+        'SELECT id FROM machines WHERE license_id = ? AND fingerprint = ? LIMIT 1'
+    );
+    $stmt->execute([$licenseId, $fingerprint]);
+    $machine = $stmt->fetch();
+
+    if ($machine) {
+        // Known machine — valid
+        echo json_encode(['valid' => true, 'detail' => 'License is valid']);
+        exit;
+    }
+
+    // ── First activation: check machine slot is available ─────────────────────
+    $stmt = $pdo->prepare('SELECT COUNT(*) FROM machines WHERE license_id = ?');
+    $stmt->execute([$licenseId]);
+    $machineCount = (int) $stmt->fetchColumn();
+
+    if ($machineCount >= 1) {
+        echo json_encode([
+            'valid'  => false,
+            'detail' => 'License is already activated on another server. Contact hello@wpfoss.com to transfer.',
+        ]);
+        exit;
+    }
+
+    // ── Register machine ───────────────────────────────────────────────────────
+    // Prefer the domain sent by install.php; fall back to request host
+    $hostname = $domain ?: ($_SERVER['HTTP_X_FORWARDED_HOST'] ?? $_SERVER['HTTP_HOST'] ?? '');
+    $stmt = $pdo->prepare(
+        'INSERT INTO machines (license_id, fingerprint, hostname) VALUES (?, ?, ?)'
+    );
+    $stmt->execute([$licenseId, $fingerprint, $hostname]);
+
+    // Auto-fill domain_note on the license if it was not set at issue time
+    if ($domain) {
+        $pdo->prepare(
+            "UPDATE licenses SET domain_note = ? WHERE id = ? AND (domain_note IS NULL OR domain_note = '')"
+        )->execute([$domain, $licenseId]);
+    }
+
+    echo json_encode(['valid' => true, 'detail' => 'License activated on this server']);
+
+} catch (PDOException $e) {
+    http_response_code(503);
+    echo json_encode(['valid' => false, 'detail' => 'License server error. Try again later.']);
+}

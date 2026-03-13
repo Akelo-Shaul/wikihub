@@ -7,7 +7,13 @@
 # rollout.json and version-cache.json are stored in public_html but blocked below.
 
 # ── Block direct HTTP access to data files ────────────────────────────────────
-<FilesMatch "^(rollout|version-cache|domains)\.json$">
+<FilesMatch "^(rollout|version-cache|domains|purchases)\.json$">
+  Order allow,deny
+  Deny from all
+</FilesMatch>
+
+# ── Block direct access to config files ───────────────────────────────────────
+<FilesMatch "^(payments-config|db-config)\.php$">
   Order allow,deny
   Deny from all
 </FilesMatch>
@@ -22,6 +28,21 @@
   <Files "register.php">
     Header always set Access-Control-Allow-Origin "*"
     Header always set Access-Control-Allow-Methods "POST, OPTIONS"
+    Header always set Access-Control-Allow-Headers "Content-Type"
+  </Files>
+  <Files "resend-api.php">
+    Header always set Access-Control-Allow-Origin "https://wpfoss.ke"
+    Header always set Access-Control-Allow-Methods "POST, OPTIONS"
+    Header always set Access-Control-Allow-Headers "Content-Type"
+  </Files>
+  <Files "mpesa-stk.php">
+    Header always set Access-Control-Allow-Origin "https://wpfoss.ke"
+    Header always set Access-Control-Allow-Methods "POST, OPTIONS"
+    Header always set Access-Control-Allow-Headers "Content-Type"
+  </Files>
+  <Files "mpesa-status.php">
+    Header always set Access-Control-Allow-Origin "https://wpfoss.ke"
+    Header always set Access-Control-Allow-Methods "GET, OPTIONS"
     Header always set Access-Control-Allow-Headers "Content-Type"
   </Files>
 </IfModule>

@@ -43,7 +43,7 @@ export default function LoginPage() {
         setPendingToken(result.pendingToken);
         setTwoFaPending(true);
       } else if (!result.error) {
-        navigate("/dashboard");
+        navigate("/wiki_hub");
       }
     } finally {
       setSubmitting(false);
@@ -57,7 +57,7 @@ export default function LoginPage() {
     try {
       const ok = await verifyTwoFactor(pendingToken, twoFaCode);
       if (ok) {
-        navigate("/dashboard");
+        navigate("/wiki_hub");
       } else {
         setTwoFaError("Invalid code. Please try again.");
       }
@@ -72,7 +72,7 @@ export default function LoginPage() {
     try {
       const result = await loginWithGoogle(tokenResponse.access_token);
       if (result.status === "ok") {
-        navigate("/dashboard");
+        navigate("/wiki_hub");
       } else if (result.status === "pending_2fa") {
         setPendingToken(result.pendingToken);
         setTwoFaPending(true);
